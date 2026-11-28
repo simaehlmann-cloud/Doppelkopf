@@ -2,7 +2,7 @@
 (function () {
   "use strict";
   const DK = window.DK;
-  const APP_VERSION = "2.3.0";
+  const APP_VERSION = "2.4.0";
   const LS_KEY = "kreuzdame.v2";
   const BK_KEY = "kreuzdame.sicherungen";
   const TRASH_DAYS = 30;
@@ -31,6 +31,7 @@
       s.settings = DK.normalizeSettings(s.settings);
       s.games = Array.isArray(s.games) ? s.games : [];
       s.bockExtra = Array.isArray(s.bockExtra) ? s.bockExtra : [];
+      s.sitz = Array.isArray(s.sitz) ? s.sitz.filter((c) => c && DK.validOrder(c.order, (s.players || []).length)) : [];
       s.playerIds = Array.isArray(s.playerIds) ? s.playerIds : [];
       // Ältere oder importierte Abende: fehlende Spieler-IDs nachtragen
       if (s.playerIds.length !== (s.players || []).length) {
@@ -171,7 +172,7 @@
   }
 
   /* ---------- Routing ---------- */
-  let route = "start", routeArg = null, tab = "stand", armed = null, startEdit = null;
+  let route = "start", routeArg = null, tab = "stand", armed = null, startEdit = null, sitzEdit = null;
   function parseHash() {
     const h = (location.hash || "").replace(/^#/, "");
     if (h.startsWith("abend-")) { route = "abend"; routeArg = h.slice(6); }
@@ -187,6 +188,7 @@
     tab = "stand";
     armed = null;
     startEdit = null;
+    sitzEdit = null;
     render();
     window.scrollTo(0, 0);
   });
@@ -333,7 +335,9 @@
     if (!s) return false;
     const idx = Math.min(t.index, s.games.length);
     s.games.splice(idx, 0, t.game);
-    s.bockExtra = s.bockExtra.map((e) => (e.afterGame >= idx ? { afterGame: e.afterGame + 1 } : e));
+    s.bockExtra = s.bockExtra.map((e) => (e.afterGame >= idx ? Object.assign({}, e, { afterGame: e.afterGame + 1 }) : e));
+    const shifted = t.sitzShift || [];
+    s.sitz = (s.sitz || []).map((c) => (shifted.includes(c.id) ? Object.assign({}, c, { beforeGame: c.beforeGame + 1 }) : c));
     s.updated = Date.now();
     return true;
   }
@@ -571,9 +575,9 @@
     }
     if (S.bock && !s.closed) {
       const q = nx.queue;
-      h += `<section><div class="sec-head"><h3>Bock</h3><button class="btn small" data-act="bock-add">Bockrunde von Hand</button></div>
+      h += `<section><div class="sec-head"><h3>Bock</h3><div class="row" style="justify-content:flex-end">${q.some((x) => x > 0) ? `<button class="btn small" data-act="bock-del">Bockrunde streichen</button>` : ""}<button class="btn small" data-act="bock-add">Bockrunde von Hand</button></div></div>
         <p class="small muted">${q.some((x) => x > 0) ? `Kommende Spiele: ${q.map((x) => (x ? "×" + fmtN(Math.pow(S.bockMult, x)) : "×1")).join(" · ")}` : "Gerade keine Bockrunde offen."}</p>
-        ${s.bockExtra.length ? `<button class="linkbtn small" style="align-self:flex-start" data-act="bock-undo">Letzte Bockrunde von Hand zurücknehmen</button>` : ""}</section>`;
+        ${s.bockExtra.length ? `<button class="linkbtn small" style="align-self:flex-start" data-act="bock-undo">${s.bockExtra[s.bockExtra.length - 1].minus ? "Gestrichene Bockrunde zurückholen" : "Letzte Bockrunde von Hand zurücknehmen"}</button>` : ""}</section>`;
     }
     h += `<section><div class="row">${s.closed ? `<button class="btn" data-act="reopen">Abend wieder öffnen</button>` : `<button class="btn" data-act="close">Abend beenden</button>`}
       <button class="btn danger ${armed === "del-session" ? "armed" : ""}" data-act="del-session">${armed === "del-session" ? "Wirklich löschen?" : "Abend löschen"}</button></div></section>`;
@@ -637,8 +641,48 @@
     return h;
   }
 
+  function sitzSection(s) {
+    if (s.closed) return "";
+    const rp = DK.replay(s), nm = names(s), nG = s.games.length;
+    if (!sitzEdit) {
+      const o = rp.next.order;
+      return `<section><div class="sec-head"><h3>Sitzordnung</h3><button class="linkbtn" data-act="sitz-edit">Ändern</button></div>
+        <p class="small muted">${o.map((i, k) => `${k + 1}. ${esc(nm[i])}${i === rp.next.dealer ? " (gibt als Nächstes)" : ""}`).join(" · ")}</p></section>`;
+    }
+    const o = sitzEdit.order;
+    return `<section class="panel" style="gap:12px"><h3>Sitzordnung ändern</h3>
+      <div class="seats">${o.map((i, k) => `<div class="seat"><span class="n">${k + 1}</span><b>${esc(nm[i])}</b>
+        <button class="iconbtn" data-act="sitz-dealer" data-p="${i}" aria-pressed="${sitzEdit.dealer === i}" aria-label="${esc(nm[i])} gibt als Nächstes">G</button>
+        <button class="iconbtn" data-act="sitz-up" data-k="${k}" aria-label="${esc(nm[i])} nach oben" ${k === 0 ? "disabled" : ""}>↑</button></div>`).join("")}</div>
+      <p class="small muted">Reihenfolge im Uhrzeigersinn. „G“ markiert, wer ${nG ? "das nächste Spiel" : "das erste Spiel"} gibt.${nG ? ` Die neue Sitzordnung gilt ab Spiel ${nG + 1}. Die bisherigen Spiele bleiben, wie sie sind.` : ""}</p>
+      <div class="row"><button class="btn primary small" data-act="sitz-save">Übernehmen</button><button class="btn small" data-act="sitz-cancel">Abbrechen</button></div></section>`;
+  }
+  function saveSitz(s) {
+    const rp = DK.replay(s), { order, dealer } = sitzEdit;
+    sitzEdit = null;
+    const same = order.every((x, k) => x === rp.next.order[k]) && dealer === rp.next.dealer;
+    if (same) { render(); return; }
+    const inTrash = DATA.trash.some((t) => t.type === "game" && t.sessionId === s.id);
+    if (!s.games.length && !inTrash) {
+      // Noch kein Spiel: Spieler einfach umsortieren, als hätte man den Abend so angelegt
+      s.players = order.map((i) => s.players[i]);
+      s.playerIds = order.map((i) => s.playerIds[i]);
+      if (s.start) s.start = Object.assign({}, s.start, { values: order.map((i) => (s.start.values || [])[i] || 0) });
+      s.startDealer = order.indexOf(dealer);
+      s.sitz = [];
+    } else {
+      const B = s.games.length;
+      s.sitz = (s.sitz || []).filter((c) => c.beforeGame !== B).concat({ id: DK.uid(), beforeGame: B, order: order.slice(), dealer });
+    }
+    startEdit = null;
+    s.updated = Date.now();
+    save({ snapshot: true });
+    render();
+    toast(s.games.length ? `Neue Sitzordnung gilt ab Spiel ${s.games.length + 1}` : "Sitzordnung geändert");
+  }
+
   function tabRegeln(s) {
-    return `<section><div class="note">Diese Regeln gelten nur für diesen Abend. Wenn du etwas änderst, rechnet die App alle bisherigen Spiele neu.</div>
+    return sitzSection(s) + `<section><div class="note">Diese Regeln gelten nur für diesen Abend. Wenn du etwas änderst, rechnet die App alle bisherigen Spiele neu.</div>
       <div class="row"><button class="btn small" data-act="rules-from-default">Meine Standardregeln übernehmen</button><button class="btn small" data-act="rules-to-default">Als Standard speichern</button></div></section>` + settingsForm(s.settings, "abend");
   }
 
@@ -891,9 +935,12 @@
   }
   function deleteGame(s, idx) {
     const removed = s.games.splice(idx, 1)[0];
-    s.bockExtra = s.bockExtra.map((e) => (e.afterGame >= idx ? { afterGame: e.afterGame - 1 } : e));
+    s.bockExtra = s.bockExtra.map((e) => (e.afterGame >= idx ? Object.assign({}, e, { afterGame: e.afterGame - 1 }) : e));
+    // Sitzordnungs-Wechsel nach dem gelöschten Spiel rücken eins nach vorne (und beim Zurückholen wieder zurück)
+    const sitzShift = [];
+    s.sitz = (s.sitz || []).map((c) => (c.beforeGame > idx ? (sitzShift.push(c.id), Object.assign({}, c, { beforeGame: c.beforeGame - 1 })) : c));
     s.updated = Date.now();
-    const tid = toTrash({ type: "game", sessionId: s.id, sessionName: s.name, index: idx, game: removed });
+    const tid = toTrash({ type: "game", sessionId: s.id, sessionName: s.name, index: idx, game: removed, sitzShift });
     save({ snapshot: true });
     closeSheet();
     render();
@@ -956,6 +1003,11 @@
         if (vals.some((v) => v !== 0)) s.start = { unit: startEdit.unit, values: vals }; else delete s.start;
         startEdit = null; s.updated = Date.now(); save(); render(); toast("Startwerte gespeichert"); break;
       }
+      case "sitz-edit": { const rp = DK.replay(s); sitzEdit = { order: rp.next.order.slice(), dealer: rp.next.dealer }; render(); break; }
+      case "sitz-cancel": sitzEdit = null; render(); break;
+      case "sitz-up": { const k = +el.dataset.k, o = sitzEdit.order; if (k > 0) [o[k - 1], o[k]] = [o[k], o[k - 1]]; render(); break; }
+      case "sitz-dealer": sitzEdit.dealer = +el.dataset.p; render(); break;
+      case "sitz-save": saveSitz(s); break;
       case "tab": tab = el.dataset.tab; render(); break;
       case "new-game": openSheet(null); break;
       case "edit-game": openSheet(+el.dataset.i); break;
@@ -973,7 +1025,13 @@
         } else { armed = "del-session"; render(); }
         break;
       case "bock-add": s.bockExtra.push({ afterGame: s.games.length - 1 }); save(); render(); toast("Bockrunde hinzugefügt"); break;
-      case "bock-undo": s.bockExtra.pop(); save(); render(); break;
+      case "bock-del": {
+        const e = { afterGame: s.games.length - 1, minus: true };
+        s.bockExtra.push(e); s.updated = Date.now(); save(); render();
+        toast("Bockrunde gestrichen", { label: "Rückgängig", run: () => { const i = s.bockExtra.indexOf(e); if (i >= 0) s.bockExtra.splice(i, 1); save(); render(); } });
+        break;
+      }
+      case "bock-undo": s.bockExtra.pop(); s.updated = Date.now(); save(); render(); break;
       case "share": { const rp = DK.replay(s); shareText(s.name, resultText(s, rp, names(s))); break; }
       case "copy": { const rp = DK.replay(s); copyText(resultText(s, rp, names(s))); break; }
       case "rules-from-default": s.settings = JSON.parse(JSON.stringify(DATA.defaults)); touchScope("abend"); render(); toast("Standardregeln übernommen"); break;

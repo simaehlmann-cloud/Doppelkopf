@@ -84,11 +84,14 @@
   }
 
   /** Wer setzt aus? null = von Hand wählen. */
-  function sitOut(dealer, n, S) {
+  function sitOut(dealer, n, S, order) {
     if (n <= 4) return [];
     if (S.aussetzen === "manuell") return null;
     if (n === 5) return [dealer];
-    if (n === 6) return [dealer, (dealer + 3) % 6];
+    if (n === 6) {
+      const o = order || [0, 1, 2, 3, 4, 5];
+      return [dealer, o[(o.indexOf(dealer) + 3) % 6]];
+    }
     return null;
   }
 
@@ -192,6 +195,17 @@
     return t;
   }
 
+  /** Streicht eine offene Bockrunde (die nächsten n Spiele verlieren eine Bock-Stufe). */
+  function removeBockRound(queue, n, S) {
+    if (S.bockModus === "anhaengen") {
+      const first = queue.findIndex((x) => x > 0);
+      if (first >= 0) queue.splice(first, n);
+    } else {
+      for (let k = 0; k < n && k < queue.length; k++) if (queue[k] > 0) queue[k]--;
+    }
+    while (queue.length && !queue[queue.length - 1]) queue.pop();
+  }
+
   /** Fügt eine Bockrunde von n Spielen in die Warteschlange ein. */
   function addBockRound(queue, n, S) {
     if (S.bockModus === "anhaengen") {
@@ -209,7 +223,18 @@
     const S = normalizeSettings(session.settings);
     const n = session.players.length;
     let dealer = session.startDealer || 0;
+    let order = Array.from({ length: n }, (_, i) => i); // Sitzordnung im Uhrzeigersinn (Spieler-Indizes)
     let adv = 0;
+    // Sitzordnung von Hand geändert: [{beforeGame, order, dealer}] gilt ab diesem Spiel
+    const sitz = (session.sitz || []).filter((c) => validOrder(c.order, n)).slice().sort((a, b) => a.beforeGame - b.beforeGame);
+    const applySitz = (gi, last) => {
+      for (const c of sitz) {
+        if (c.beforeGame === gi || (last && c.beforeGame > gi)) {
+          order = c.order.slice();
+          if (c.dealer >= 0 && c.dealer < n) dealer = c.dealer;
+        }
+      }
+    };
     const queue = [];
     const st = startValues(session);
     const totals = st.tacken.slice();
@@ -217,11 +242,12 @@
     const extraBock = session.bockExtra || []; // [{afterGame: index}] von Hand nachgetragen
 
     const pushExtra = (gi) => {
-      for (const e of extraBock) if (e.afterGame === gi) addBockRound(queue, n, S);
+      for (const e of extraBock) if (e.afterGame === gi) (e.minus ? removeBockRound : addBockRound)(queue, n, S);
     };
     pushExtra(-1);
 
     session.games.forEach((g, gi) => {
+      applySitz(gi);
       const raw = queue.length ? queue.shift() : 0;
       const level = S.bock ? Math.min(raw, S.bockMax) : 0;
       const sitting = session.players.map((_, i) => i).filter((i) => !(g.active || []).includes(i));
@@ -236,7 +262,7 @@
       const advance = !(g.pflicht && S.pflichtGeberBleibt);
       r.advance = advance;
       if (advance) {
-        dealer = (dealer + 1) % n;
+        dealer = order[(order.indexOf(dealer) + 1) % n];
         adv++;
       }
       r.roundEnd = advance && adv % n === 0;
@@ -246,6 +272,7 @@
       if (S.bock) pushExtra(gi);
     });
 
+    applySitz(session.games.length, true);
     const nextLevel = S.bock ? Math.min(queue[0] || 0, S.bockMax) : 0;
     const planned = S.geplanteRunden;
     const round = Math.floor(adv / n) + 1;
@@ -256,7 +283,8 @@
       start: st,
       next: {
         dealer,
-        sitting: sitOut(dealer, n, S),
+        sitting: sitOut(dealer, n, S, order),
+        order: order.slice(),
         round,
         inRound: (adv % n) + 1,
         level: nextLevel,
@@ -268,7 +296,13 @@
     };
   }
 
-  /** Geldbeträge in Cent je Spieler. Bei "nur Gewinner" gegen den Durchschnitt. */
+  /** Ist das eine gültige Sitzordnung (jeder Spieler genau einmal)? */
+  function validOrder(o, n) {
+    if (!Array.isArray(o) || o.length !== n) return false;
+    const seen = new Set(o);
+    return seen.size === n && o.every((x) => Number.isInteger(x) && x >= 0 && x < n);
+  }
+
   /**
    * Startwerte (Übertrag von früheren Abenden).
    * session.start = { unit: "tacken" | "euro", values: [Zahl je Spieler] }
@@ -362,7 +396,7 @@
   }
 
   const api = {
-    BOCK_NAMES, AUTO_TRIGGERS, uid, dopplungsStufen, dopplungen, defaultSettings, normalizeSettings, sitOut, baseTacken,
+    BOCK_NAMES, AUTO_TRIGGERS, uid, dopplungsStufen, dopplungen, defaultSettings, normalizeSettings, sitOut, validOrder, baseTacken,
     evalGame, bockTriggers, replay, balances, money, startValues, transfers, pflichtOffen, validateGame, euro,
   };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
