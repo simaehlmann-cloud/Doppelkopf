@@ -860,6 +860,11 @@
   }
 
   /** Kurzer Satz zum Höchstbetrag, z. B. „Höchstbetrag 5,00 € pro Spiel (Solist bis 15,00 €)“. */
+  /** Gekürzter Spielwert pro Spieler, wenn das Limit pro Spiel gegriffen hat (sonst null). */
+  function cappedValue(r) {
+    if (!r || r.direkt || !r.capFactor || !(r.capped && r.capped.length)) return null;
+    return Math.round(Math.abs(Number(r.value) || 0) * r.capFactor * 100) / 100;
+  }
   function limitText(S) {
     if (!S.limitEuro) return "kein Höchstbetrag";
     const L = Math.round(S.limitEuro * 100);
@@ -1084,7 +1089,7 @@
     } else {
       const gi = s.games.length - 1, g = s.games[gi], r = rp.results[gi];
       h += `<section><div class="sec-head"><h3>Letztes Spiel</h3>${locked ? "" : `<button class="linkbtn" data-act="edit-game" data-i="${gi}">Ändern</button>`}</div>
-        <div class="panel" style="display:flex;flex-direction:column;gap:6px"><div><b>${esc(gameTitle(g, nm, r, gi))}</b>${g.kind === "direkt" || g.kind === "eingepasst" || g.kind === "schnell" ? (r.mult !== 1 ? ` · <span class="num">${esc(QS.BOCK_NAMES[r.level] || "Bock")} ×${fmtN(r.mult)}</span>` : "") : ` · <span class="num">${fmtN(r.base)} ${r.kind === "ramsch" ? "Augen" : unitOf(s)}${r.mult !== 1 ? " × " + fmtN(r.mult) : ""}</span>`}</div>
+        <div class="panel" style="display:flex;flex-direction:column;gap:6px"><div><b>${esc(gameTitle(g, nm, r, gi))}</b>${g.kind === "direkt" || g.kind === "eingepasst" || g.kind === "schnell" ? (r.mult !== 1 ? ` · <span class="num">${esc(QS.BOCK_NAMES[r.level] || "Bock")} ×${fmtN(r.mult)}</span>` : "") : ` · <span class="num">${fmtN(r.base)} ${r.kind === "ramsch" ? "Augen" : unitOf(s)}${r.mult !== 1 ? " × " + fmtN(r.mult) : ""}${cappedValue(r) != null ? `, gekürzt auf ${fmtN(cappedValue(r))} (${euro(Math.round(S.limitEuro * 100))})` : ""}</span>`}</div>
         <div class="small muted">${Object.keys(r.scores).map(Number).sort((a, b) => a - b).map((p) => `${esc(nm[p])} <span class="num ${cls(r.scores[p])}">${F(r.scores[p] || 0)}</span>`).join(" · ")}</div>
         ${r.capped && r.capped.length ? `<div class="small" style="color:var(--gold);font-weight:600">${capText(r, S, nm)}</div>` : ""}
         ${r.triggers.length ? `<div class="small" style="color:var(--gold);font-weight:700">Bockrunde: ${esc(r.triggers.join(", "))}</div>` : ""}</div></section>`;
@@ -1145,7 +1150,7 @@
     }
     rp.results.forEach((r, i) => {
       const g = s.games[i];
-      const art = isSchnell(s) ? { top: `Spiel${r.mult !== 1 ? ` <span class="mult">×${fmtN(r.mult)}</span>` : ""}`, sub: [r.level ? QS.BOCK_NAMES[r.level] : "", r.triggers.length ? "löst Bock aus" : ""] } : isSkat(s) ? skatRowText(g, r, nm) : { top: `${g.kind === "direkt" ? "Direkt" : `${g.kind === "solo" ? "Solo" : r.base === 0 ? "Nullspiel" : "Normal"} <span class="num">${fmtN(r.base)}</span>`}${r.mult !== 1 ? ` <span class="mult">×${fmtN(r.mult)}</span>` : ""}`, sub: [g.partei ? (g.partei === "re" ? "Re" : "Kontra") : "", g.schwarz ? "schwarz" : "", r.capped && r.capped.length ? "Limit" : "", r.triggers.length ? "löst Bock aus" : g.kind === "solo" ? (g.soloWon ? "gewonnen" : "verloren") : ""] };
+      const art = isSchnell(s) ? { top: `Spiel${r.mult !== 1 ? ` <span class="mult">×${fmtN(r.mult)}</span>` : ""}`, sub: [r.level ? QS.BOCK_NAMES[r.level] : "", r.triggers.length ? "löst Bock aus" : ""] } : isSkat(s) ? skatRowText(g, r, nm) : { top: `${g.kind === "direkt" ? "Direkt" : `${g.kind === "solo" ? "Solo" : r.base === 0 ? "Nullspiel" : "Normal"} <span class="num">${fmtN(r.base)}</span>`}${r.mult !== 1 ? ` <span class="mult">×${fmtN(r.mult)}</span>` : ""}${cappedValue(r) != null ? ` <span class="num">→ ${fmtN(cappedValue(r))}</span>` : ""}`, sub: [g.partei ? (g.partei === "re" ? "Re" : "Kontra") : "", g.schwarz ? "schwarz" : "", r.capped && r.capped.length ? `Limit ${euro(Math.round(rp.S.limitEuro * 100))}` : "", r.triggers.length ? "löst Bock aus" : g.kind === "solo" ? (g.soloWon ? "gewonnen" : "verloren") : ""] };
       h += `<tr ${locked ? "" : `data-act="edit-game" data-i="${i}"`} class="${r.roundEnd ? "roundend" : ""} ${r.level ? "bl" + Math.min(r.level, 3) : ""}"><td class="num muted">${i + 1}</td><td><div>${art.top}</div><div class="gtype">${art.sub.filter(Boolean).map(esc).join(" · ")}</div></td>` +
         nm.map((_, pi) => {
           const v = r.scores[pi];
