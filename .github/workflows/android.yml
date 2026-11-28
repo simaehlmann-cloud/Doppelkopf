@@ -26,6 +26,11 @@ jobs:
         run: |
           chmod +x gradlew
           ./gradlew assembleDebug --no-daemon
+      - name: Signatur prüfen (fester Test-Schlüssel)
+        run: |
+          APKSIGNER=$(ls "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -1)
+          "$APKSIGNER" verify --print-certs android/app/build/outputs/apk/debug/app-debug.apk | tee certs.txt
+          grep -q "CN=Kreuzdame Test" certs.txt
       - name: APK umbenennen
         run: cp android/app/build/outputs/apk/debug/app-debug.apk "Kreuzdame-${GITHUB_SHA::7}.apk"
       - uses: actions/upload-artifact@v4
