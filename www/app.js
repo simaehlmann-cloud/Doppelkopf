@@ -16,7 +16,7 @@
   /* ---------- Daten ---------- */
   let DATA = emptyData();
   function emptyData() {
-    return { version: 2, players: [], defaults: DK.defaultSettings(), sessions: {}, trash: [], lastExport: 0 };
+    return { version: 2, players: [], defaults: DK.defaultSettings(), sessions: {}, trash: [], lastExport: 0, view: { block: "laufend" } };
   }
   function normalize(d) {
     const out = Object.assign(emptyData(), d || {});
@@ -28,6 +28,7 @@
     const limit = Date.now() - TRASH_DAYS * 86400000;
     out.trash = Array.isArray(out.trash) ? out.trash.filter((t) => t && t.ts > limit && (t.type === "game" || t.type === "session")) : [];
     out.lastExport = Number(out.lastExport) || 0;
+    out.view = { block: out.view && out.view.block === "einzel" ? "einzel" : "laufend" };
     for (const s of Object.values(out.sessions)) {
       s.settings = DK.normalizeSettings(s.settings);
       s.games = Array.isArray(s.games) ? s.games : [];
@@ -570,20 +571,28 @@
     return h;
   }
 
+  /** Was angezeigt wird: mit oder ohne Übertrag (die Abrechnung rechnet immer mit Übertrag). */
+  function shown(s, rp) {
+    const hide = !!s.hideStart && rp.start.any;
+    const totals = hide ? rp.totals.map((t, i) => t - rp.start.tacken[i]) : rp.totals;
+    const bal = hide ? DK.balances(totals, rp.S, null) : DK.money(rp);
+    return { hide, totals, bal, off: hide ? rp.start.tacken : rp.totals.map(() => 0) };
+  }
+
   function tabStand(s, rp, nm) {
     const S = rp.S, nx = rp.next;
-    const bal = DK.money(rp);
-    const order = nm.map((_, i) => i).sort((a, b) => rp.totals[b] - rp.totals[a]);
+    const sh = shown(s, rp), bal = sh.bal, tot = sh.totals;
+    const order = nm.map((_, i) => i).sort((a, b) => tot[b] - tot[a]);
     const cols = sessionColors(s);
-    const leader = s.games.length && rp.totals[order[0]] > 0 && rp.totals[order[0]] > rp.totals[order[1]] ? order[0] : -1;
+    const leader = s.games.length && tot[order[0]] > 0 && tot[order[0]] > tot[order[1]] ? order[0] : -1;
     let h = "";
     if (!s.closed && nx.lastRound) h += `<div class="banner"><span><b>Letzte Runde!</b> Noch ${nx.gamesLeftInRound} ${plural(nx.gamesLeftInRound, "Spiel", "Spiele")}, dann ist die geplante Rundenzahl erreicht.</span></div>`;
     if (!s.closed && nx.plannedDone) h += `<div class="banner"><span><b>Geplante Runden geschafft.</b> Zeit für die Abrechnung.</span><button class="btn small" data-act="close">Abend beenden</button></div>`;
     h += `<section><div class="board">` + order.map((i) => {
       const out = !s.closed && nx.sitting && nx.sitting.includes(i);
       return `<div class="pcard tint ${out ? "out" : ""} ${i === leader ? "lead" : ""}" style="${pc(cols[i])}"><span class="nm"><span>${esc(nm[i])}</span>${i === leader ? `<span class="crown" title="Führt">♣</span>` : ""}${!s.closed && S.showDealer && nx.dealer === i ? `<span class="badge geber">Geber</span>` : ""}${out && nx.dealer !== i ? `<span class="badge">setzt aus</span>` : ""}</span>
-        <span class="pt ${cls(rp.totals[i])}">${sgn(rp.totals[i])}</span>${S.tackenCent ? `<span class="eur">${euro(bal[i])}</span>` : ""}</div>`;
-    }).join("") + `</div></section>`;
+        <span class="pt ${cls(tot[i])}">${sgn(tot[i])}</span>${S.tackenCent ? `<span class="eur">${euro(bal[i])}</span>` : ""}</div>`;
+    }).join("") + `</div>${sh.hide ? `<p class="small muted">Nur dieser Abend. Der Übertrag ist ausgeblendet, zählt in der Abrechnung aber mit.</p>` : ""}</section>`;
     if (!s.games.length) {
       h += `<div class="empty"><h3>Das erste Spiel wartet</h3><p class="muted">Tippe auf „Spiel eintragen“, wähle die Gewinner und trage die Tacken ein. Den Rest rechnet die App.</p></div>`;
     } else {
@@ -599,7 +608,7 @@
         h += `<section class="panel" style="gap:12px"><h3>Startwerte von vorherigen Abenden</h3><p class="small muted">Der bisherige Stand pro Spieler. Er zählt im Gesamtstand und in der Abrechnung mit.</p>${startInputs("abend", startEdit.unit, nm, startEdit.vals)}
           <div class="row"><button class="btn" data-act="start-cancel">Abbrechen</button><button class="btn primary" data-act="start-save">Speichern</button></div></section>`;
       } else if (st.any) {
-        h += `<section><div class="sec-head"><h3>Übertrag von vorherigen Abenden</h3><button class="linkbtn" data-act="start-edit">Ändern</button></div><p class="small muted">${nm.map((p, i) => `${esc(p)} ${fmtVal(st.values[i], st.unit)}`).join(" · ")}</p></section>`;
+        h += `<section><div class="sec-head"><h3>Übertrag von vorherigen Abenden</h3><span class="row" style="gap:12px"><button class="linkbtn" data-act="start-toggle">${s.hideStart ? "Einblenden" : "Ausblenden"}</button><button class="linkbtn" data-act="start-edit">Ändern</button></span></div><p class="small muted">${nm.map((p, i) => `${esc(p)} ${fmtVal(st.values[i], st.unit)}`).join(" · ")}</p></section>`;
       } else if (!s.closed) {
         h += `<section><button class="btn small" style="align-self:flex-start" data-act="start-edit">Startwerte von vorherigen Abenden eintragen</button></section>`;
       }
@@ -627,16 +636,23 @@
   function tabSpiele(s, rp, nm) {
     const scols = sessionColors(s);
     if (!s.games.length && !rp.start.any) return `<div class="empty"><h3>Noch keine Spiele</h3><p class="muted">Hier entsteht der Spielblock: jede Zeile ein Spiel, jede Spalte ein Spieler.</p></div>`;
-    let h = `<section><p class="small muted">Tippe auf ein Spiel, um es zu ändern oder zu löschen. Ein dicker Strich trennt die Runden.</p><div class="pad"><table><thead><tr><th>#</th><th>Spiel</th>${nm.map((p, i) => `<th class="pth" style="${pc(scols[i])}">${esc(p)}</th>`).join("")}</tr></thead><tbody>`;
-    if (rp.start.any) {
+    const sh = shown(s, rp), lauf = DATA.view.block !== "einzel";
+    let h = `<section><div class="row" style="justify-content:space-between;gap:10px"><div class="seg" role="group" aria-label="Anzeige im Spielblock" style="flex:1 1 220px"><button data-act="block-view" data-v="laufend" aria-pressed="${lauf}">Laufender Stand</button><button data-act="block-view" data-v="einzel" aria-pressed="${!lauf}">Einzelwerte</button></div>${rp.start.any ? `<label class="chk"><input type="checkbox" data-act="start-toggle" ${s.hideStart ? "" : "checked"}> Übertrag zeigen</label>` : ""}</div>
+      <p class="small muted">Tippe auf ein Spiel, um es zu ändern oder zu löschen. Ein dicker Strich trennt die Runden.</p><div class="pad"><table><thead><tr><th>#</th><th>Spiel</th>${nm.map((p, i) => `<th class="pth" style="${pc(scols[i])}">${esc(p)}</th>`).join("")}</tr></thead><tbody>`;
+    if (rp.start.any && !sh.hide) {
       h += `<tr class="roundend"><td class="num muted">–</td><td><div>Übertrag</div><div class="gtype">${rp.start.unit === "euro" ? "in Euro" : "frühere Abende"}</div></td>${rp.start.values.map((v) => `<td class="v ${cls(v)}">${fmtVal(v, rp.start.unit)}</td>`).join("")}</tr>`;
     }
     rp.results.forEach((r, i) => {
       const g = s.games[i];
       h += `<tr data-act="edit-game" data-i="${i}" class="${r.roundEnd ? "roundend" : ""}"><td class="num muted">${i + 1}</td><td><div>${g.kind === "solo" ? "Solo" : "Normal"} <span class="num">${fmtN(r.base)}</span>${r.mult !== 1 ? ` <span class="mult">×${fmtN(r.mult)}</span>` : ""}</div><div class="gtype">${r.triggers.length ? "löst Bock aus" : g.kind === "solo" ? (g.soloWon ? "gewonnen" : "verloren") : ""}</div></td>` +
-        nm.map((_, pi) => { const v = r.scores[pi]; return v === undefined ? `<td class="v tie">·</td>` : `<td class="v ${cls(v)}">${sgn(v)}</td>`; }).join("") + `</tr>`;
+        nm.map((_, pi) => {
+          const v = r.scores[pi];
+          if (!lauf) return v === undefined ? `<td class="v tie">·</td>` : `<td class="v ${cls(v)}">${sgn(v)}</td>`;
+          const c = r.cum[pi] - sh.off[pi];
+          return `<td class="v run"><b class="${cls(c)}">${sgn(c)}</b><small class="${v === undefined ? "muted" : cls(v)}">${v === undefined ? "setzt aus" : sgn(v)}</small></td>`;
+        }).join("") + `</tr>`;
     });
-    h += `<tr><td></td><td><b>Summe</b></td>${rp.totals.map((v) => `<td class="sum ${cls(v)}">${sgn(v)}</td>`).join("")}</tr></tbody></table></div></section>`;
+    h += `<tr><td></td><td><b>${lauf ? "Stand" : "Summe"}</b></td>${sh.totals.map((v) => `<td class="sum ${cls(v)}">${sgn(v)}</td>`).join("")}</tr></tbody></table></div></section>`;
     return h;
   }
 
@@ -665,7 +681,7 @@
     nm.map((_, i) => i).sort((a, b) => bal[b] - bal[a]).forEach((i) => {
       h += `<tr><td><span class="pn" style="${pc(acols[i])}">${esc(nm[i])}</span></td><td></td><td class="v ${cls(rp.totals[i])}">${sgn(rp.totals[i])}</td>${S.tackenCent ? `<td class="v ${cls(bal[i])}">${euro(bal[i])}</td>` : ""}<td class="v">${stat[i].w} / ${stat[i].g}</td><td class="v">${stat[i].sw} / ${stat[i].so}</td></tr>`;
     });
-    h += `</tbody></table></div>${rp.start.any ? `<p class="small muted">Inklusive Übertrag von vorherigen Abenden (${rp.start.unit === "euro" ? "in Euro" : "in Tacken"}).</p>` : ""}${S.schreibweise === "nurGewinner" ? `<p class="small muted">Es wurden nur Gewinner-Tacken geschrieben. Der Betrag rechnet gegen den Durchschnitt der Runde.</p>` : ""}</section>`;
+    h += `</tbody></table></div>${rp.start.any ? `<p class="small muted">Inklusive Übertrag von vorherigen Abenden (${rp.start.unit === "euro" ? "in Euro" : "in Tacken"})${s.hideStart ? ", auch wenn er im Stand ausgeblendet ist" : ""}.</p>` : ""}${S.schreibweise === "nurGewinner" ? `<p class="small muted">Es wurden nur Gewinner-Tacken geschrieben. Der Betrag rechnet gegen den Durchschnitt der Runde.</p>` : ""}</section>`;
     if (S.tackenCent) {
       const tr = DK.transfers(bal);
       h += `<section><h3>Wer zahlt wem?</h3>${tr.length ? `<div class="transfers">${tr.map(([a, b, x]) => `<div class="tr"><b class="pn" style="${pc(acols[a])}">${esc(nm[a])}</b><span class="muted">zahlt an</span><b class="pn" style="${pc(acols[b])}">${esc(nm[b])}</b><span class="amt">${euro(x)}</span></div>`).join("")}</div>` : `<p class="muted">Alle stehen auf null. Niemand muss zahlen.</p>`}
@@ -1040,6 +1056,8 @@
         if (vals.some((v) => v !== 0)) s.start = { unit: startEdit.unit, values: vals }; else delete s.start;
         startEdit = null; s.updated = Date.now(); save(); render(); toast("Startwerte gespeichert"); break;
       }
+      case "block-view": DATA.view.block = el.dataset.v === "einzel" ? "einzel" : "laufend"; save(); render(); break;
+      case "start-toggle": s.hideStart = !s.hideStart; save(); render(); break;
       case "sitz-edit": { const rp = DK.replay(s); sitzEdit = { order: rp.next.order.slice(), dealer: rp.next.dealer }; render(); break; }
       case "sitz-cancel": sitzEdit = null; render(); break;
       case "sitz-up": { const k = +el.dataset.k, o = sitzEdit.order; if (k > 0) [o[k - 1], o[k]] = [o[k], o[k - 1]]; render(); break; }
