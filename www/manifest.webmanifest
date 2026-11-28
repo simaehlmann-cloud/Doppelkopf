@@ -1,7 +1,7 @@
 {
-  "name": "Kreuzdame – Doppelkopf-Block",
+  "name": "Kreuzdame – Doppelkopf & Skat",
   "short_name": "Kreuzdame",
-  "description": "Der Spielblock für eure Doppelkopf-Runde: Tacken, Bockrunden, Abrechnung in Euro.",
+  "description": "Der Spielblock für eure Doppelkopf- und Skat-Runde: Tacken, Spielwerte, Bockrunden, Abrechnung in Euro.",
   "lang": "de",
   "start_url": "./#start",
   "scope": "./",

@@ -1,6 +1,13 @@
-# Kreuzdame – der Doppelkopf-Block
+# Kreuzdame – der Block für Doppelkopf und Skat
 
 Spiele eintragen, Bock mitzählen, am Ende sauber abrechnen. Läuft im Browser, als Android-App und als iPhone-App.
+
+## Skat (ab Version 3.0)
+
+- **Eigene Spielart:** Beim neuen Abend „Doppelkopf“ oder „Skat“ wählen. Skat mit 3 bis 7 Spielern: Am Tisch spielen immer die drei links vom Geber, die übrigen setzen aus (oder von Hand wählen).
+- **Eintragen:** Alleinspieler, Spiel (Karo, Herz, Pik, Kreuz, Grand, Null), Spitzen mit/ohne, Hand, Schneider, Schwarz, Ansagen, ouvert, gewonnen oder verloren. Die App rechnet den Spielwert. Optional Reizwert: Überreizen wird erkannt. Dazu Ramsch (Jungfrau, Schieben, Durchmarsch), Eingepasst und Direkt.
+- **Eigene Skat-Regeln** (getrennt von Doppelkopf): Skatliste mit oder ohne Seeger-Fabian (Werte einstellbar) oder „Alleinspieler kassiert von jedem“, Abrechnung per Differenz oder gegen den Durchschnitt, verloren doppelt oder einfach, Hand verloren einfach, Grand 24 oder 20, Kontra und Re, Ramsch, Bockrunden mit eigenen Auslösern, Cent pro Punkt, Höchstbetrag pro Abend.
+- **Hilfe:** Anleitung, Doppelkopf- und Skat-Regeln mit Spielwert-Tabelle. **Datenschutz** und **Impressum** in der App und als eigene Seiten (`www/datenschutz.html`, `www/impressum.html`).
 
 ## Was die App kann
 
@@ -37,7 +44,10 @@ Spiele eintragen, Bock mitzählen, am Ende sauber abrechnen. Läuft im Browser, 
 | Ordner / Datei | Inhalt |
 | --- | --- |
 | `www/` | Die eigentliche App (HTML, CSS, JavaScript). Wird für Browser, Android und iOS gleich verwendet. |
-| `www/logic.js` | Rechenkern: Wertung, Bock, Geber, Abrechnung. Ohne Oberfläche, darum gut testbar. |
+| `www/logic.js` | Rechenkern Doppelkopf: Wertung, Bock, Geber, Abrechnung. Ohne Oberfläche, darum gut testbar. |
+| `www/skat.js` | Rechenkern Skat: Spielwert, Seeger-Fabian, Ramsch, Bock, Aussetzer, Abrechnung. |
+| `www/hilfe.js` | Text der Hilfe-Seite (Anleitung und Spielregeln). |
+| `www/datenschutz.html`, `www/impressum.html` | Rechtstexte, in der App angezeigt und als Adresse für die Stores. |
 | `www/app.js` | Oberfläche, Speicher, Teilen, Sicherung. |
 | `test/` | Automatische Tests für den Rechenkern (`npm test`). |
 | `android/` | Android-Projekt (Capacitor). |
