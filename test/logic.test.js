@@ -171,3 +171,27 @@ test("Alte Re/Kontra-Faktoren aus Version 2.0 werden entfernt", () => {
   const St = DK.normalizeSettings({ faktoren: [{ id: "re", name: "Re angesagt", mult: 2, on: true }, { id: "y", name: "Eigen", mult: 3, on: true }] });
   assert.deepEqual(St.faktoren.map((f) => f.id), ["y"]);
 });
+
+test("Startwerte in Tacken zählen im Stand und im Geld", () => {
+  const s = session([normal()]);
+  s.start = { unit: "tacken", values: [10, -4, -6, 0] };
+  const rp = DK.replay(s);
+  assert.deepEqual(rp.totals, [13, -1, -9, -3]);
+  assert.deepEqual(DK.money(rp), [130, -10, -90, -30]);
+  assert.equal(rp.results[0].scores[0], 3);
+});
+
+test("Startwerte in Euro zählen nur im Geld", () => {
+  const s = session([normal()]);
+  s.start = { unit: "euro", values: [1.5, -0.5, -1, 0] };
+  const rp = DK.replay(s);
+  assert.deepEqual(rp.totals, [3, 3, -3, -3]);
+  assert.deepEqual(DK.money(rp), [180, -20, -130, -30]);
+  assert.equal(DK.transfers(DK.money(rp)).reduce((a, t) => a + t[2], 0), 180);
+});
+
+test("Ohne Startwerte ändert sich nichts", () => {
+  const rp = DK.replay(session([normal()]));
+  assert.equal(rp.start.any, false);
+  assert.deepEqual(DK.money(rp), [30, 30, -30, -30]);
+});

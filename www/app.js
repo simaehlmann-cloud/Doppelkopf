@@ -2,7 +2,7 @@
 (function () {
   "use strict";
   const DK = window.DK;
-  const APP_VERSION = "2.1.0";
+  const APP_VERSION = "2.2.0";
   const LS_KEY = "kreuzdame.v2";
   const BK_KEY = "kreuzdame.sicherungen";
   const MON = ["Jan", "Feb", "Mär", "Apr", "Mai", "Jun", "Jul", "Aug", "Sep", "Okt", "Nov", "Dez"];
@@ -124,6 +124,31 @@
   const euro = DK.euro;
   const fmtDate = (ts) => new Date(ts).toLocaleDateString("de-DE", { day: "2-digit", month: "2-digit", year: "numeric" });
   const plural = (n, one, many) => (n === 1 ? one : many);
+  /** Liest eine Zahl wie "-1,50", "−3" oder "12". Leer oder ungültig = 0. */
+  function parseNum(v) {
+    const n = Number(String(v ?? "").trim().replace(/\s/g, "").replace("−", "-").replace(",", "."));
+    return isFinite(n) ? Math.round(n * 100) / 100 : 0;
+  }
+  const fmtVal = (v, unit) => (unit === "euro" ? euro(Math.round(v * 100)) : sgn(v));
+  function flipSign(str) {
+    const t = String(str || "").trim();
+    if (!t) return "-";
+    return t.startsWith("-") || t.startsWith("−") ? t.slice(1) : "-" + t;
+  }
+  /** Eingabefelder für Startwerte. prefix trennt "neu" und "abend". */
+  function startInputs(prefix, unit, labels, vals) {
+    return `<div class="seg" role="group" aria-label="Einheit"><button data-act="${prefix}-unit" data-v="tacken" aria-pressed="${unit !== "euro"}">in Tacken</button><button data-act="${prefix}-unit" data-v="euro" aria-pressed="${unit === "euro"}">in Euro</button></div>
+      <div class="listed">${labels.map((nm, i) => `<div class="lrow" style="grid-template-columns:minmax(0,1fr) 110px auto"><label for="${prefix}-sv-${i}" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(nm)}</label>
+        <input class="input numin" id="${prefix}-sv-${i}" data-sv="${prefix}" data-i="${i}" inputmode="decimal" autocomplete="off" placeholder="0" value="${esc(vals[i] ?? "")}">
+        <button class="iconbtn" data-act="${prefix}-sign" data-i="${i}" aria-label="Vorzeichen von ${esc(nm)} umdrehen">±</button></div>`).join("")}</div>
+      <p class="small muted" id="${prefix}-svsum">${startSumText(unit, vals, labels.length)}</p>`;
+  }
+  function startSumText(unit, vals, n) {
+    let sum = 0;
+    for (let i = 0; i < n; i++) sum += parseNum(vals[i]);
+    sum = Math.round(sum * 100) / 100;
+    return sum === 0 ? "Summe 0: passt." : `Achtung: Die Summe ist ${fmtVal(sum, unit)}, normalerweise ist sie 0. Bitte prüfen (mit ± drehst du das Vorzeichen).`;
+  }
 
   let toastTimer;
   function toast(text, action) {
@@ -141,7 +166,7 @@
   }
 
   /* ---------- Routing ---------- */
-  let route = "start", routeArg = null, tab = "stand", armed = null;
+  let route = "start", routeArg = null, tab = "stand", armed = null, startEdit = null;
   function parseHash() {
     const h = (location.hash || "").replace(/^#/, "");
     if (h.startsWith("abend-")) { route = "abend"; routeArg = h.slice(6); }
@@ -156,6 +181,7 @@
     closeSheet(true);
     tab = "stand";
     armed = null;
+    startEdit = null;
     render();
     window.scrollTo(0, 0);
   });
@@ -285,7 +311,7 @@
     for (const s of Object.values(DATA.sessions)) {
       if (s.demo) continue;
       const rp = DK.replay(s);
-      const bal = DK.balances(rp.totals, rp.S);
+      const bal = DK.money(rp);
       s.playerIds.forEach((id, i) => {
         const e = (m[id] = m[id] || { id, name: playerName(s, i), pts: 0, cents: 0, abende: 0, games: 0, won: 0, solos: 0, solosWon: 0 });
         e.pts += rp.totals[i];
@@ -367,6 +393,8 @@
       players: last ? names(last) : [],
       startDealer: 0,
       newName: "",
+      startUnit: "tacken",
+      startVals: {}, // nach Name, weil sich die Reihenfolge noch ändern kann
     };
   }
   function viewNeu() {
@@ -385,6 +413,11 @@
     }
     h += `<form class="addform" data-form="addplayer"><input class="input" id="neu-new" placeholder="Name eintippen" maxlength="24" value="${esc(neu.newName)}" data-neu="newName" autocomplete="off" enterkeyhint="done"><button class="btn" type="submit" ${n >= 6 ? "disabled" : ""}>Hinzufügen</button></form>`;
     if (known.length && n < 6) h += `<div class="chips">` + known.map((p) => `<button class="chip" data-act="neu-add" data-name="${esc(p)}">+ ${esc(p)}</button>`).join("") + `</div>`;
+    if (n) {
+      const vals = neu.players.map((p) => neu.startVals[p.toLowerCase()] ?? "");
+      const has = vals.some((v) => parseNum(v) !== 0);
+      h += `<details ${has || neu.startOpen ? "open" : ""}><summary>Startwerte von vorherigen Abenden (optional)</summary><div class="field" style="margin-top:10px"><p class="small muted">Für einen Abend, der weitergeht: Trag den bisherigen Stand pro Spieler ein. Er zählt im Gesamtstand und in der Abrechnung mit.</p>${startInputs("neu", neu.startUnit, neu.players, vals)}</div></details>`;
+    }
     h += `</section><section><h3>Regeln</h3><p class="small muted">${esc(rulesSummary(DATA.defaults))}</p><p class="small muted">Das sind deine Standardregeln. Du kannst sie für diesen Abend später im Reiter „Regeln“ ändern.</p></section>
       <section>${n < 4 ? `<p class="err">Es fehlen noch ${4 - n} ${plural(4 - n, "Spieler", "Spieler")}.</p>` : ""}<button class="btn primary block" data-act="neu-start" ${n < 4 || n > 6 ? "disabled" : ""}>Abend starten</button></section></main>`;
     return h;
@@ -404,6 +437,8 @@
       players: neu.players.map((n) => ensurePlayer(DATA, n).name), playerIds: ids, startDealer: neu.startDealer,
       settings: JSON.parse(JSON.stringify(DATA.defaults)), games: [], bockExtra: [], closed: false,
     };
+    const vals = neu.players.map((p) => parseNum(neu.startVals[p.toLowerCase()]));
+    if (vals.some((v) => v !== 0)) s.start = { unit: neu.startUnit, values: vals };
     DATA.sessions[s.id] = s;
     save();
     neu = null;
@@ -436,7 +471,7 @@
 
   function tabStand(s, rp, nm) {
     const S = rp.S, nx = rp.next;
-    const bal = DK.balances(rp.totals, S);
+    const bal = DK.money(rp);
     const order = nm.map((_, i) => i).sort((a, b) => rp.totals[b] - rp.totals[a]);
     let h = "";
     if (!s.closed && nx.lastRound) h += `<div class="banner"><span><b>Letzte Runde!</b> Noch ${nx.gamesLeftInRound} ${plural(nx.gamesLeftInRound, "Spiel", "Spiele")}, dann ist die geplante Rundenzahl erreicht.</span></div>`;
@@ -454,6 +489,17 @@
         <div class="panel" style="display:flex;flex-direction:column;gap:6px"><div><b>${esc(gameTitle(g, nm))}</b> · <span class="num">${fmtN(r.base)} Tacken${r.mult !== 1 ? " × " + fmtN(r.mult) : ""}</span></div>
         <div class="small muted">${(g.active || []).map((p) => `${esc(nm[p])} <span class="num ${cls(r.scores[p])}">${sgn(r.scores[p] || 0)}</span>`).join(" · ")}</div>
         ${r.triggers.length ? `<div class="small" style="color:var(--gold);font-weight:700">Bockrunde: ${esc(r.triggers.join(", "))}</div>` : ""}</div></section>`;
+    }
+    {
+      const st = rp.start;
+      if (startEdit) {
+        h += `<section class="panel" style="gap:12px"><h3>Startwerte von vorherigen Abenden</h3><p class="small muted">Der bisherige Stand pro Spieler. Er zählt im Gesamtstand und in der Abrechnung mit.</p>${startInputs("abend", startEdit.unit, nm, startEdit.vals)}
+          <div class="row"><button class="btn" data-act="start-cancel">Abbrechen</button><button class="btn primary" data-act="start-save">Speichern</button></div></section>`;
+      } else if (st.any) {
+        h += `<section><div class="sec-head"><h3>Übertrag von vorherigen Abenden</h3><button class="linkbtn" data-act="start-edit">Ändern</button></div><p class="small muted">${nm.map((p, i) => `${esc(p)} ${fmtVal(st.values[i], st.unit)}`).join(" · ")}</p></section>`;
+      } else if (!s.closed) {
+        h += `<section><button class="btn small" style="align-self:flex-start" data-act="start-edit">Startwerte von vorherigen Abenden eintragen</button></section>`;
+      }
     }
     if (S.pflichtsolo) {
       const po = DK.pflichtOffen(s);
@@ -476,8 +522,11 @@
   }
 
   function tabSpiele(s, rp, nm) {
-    if (!s.games.length) return `<div class="empty"><h3>Noch keine Spiele</h3><p class="muted">Hier entsteht der Spielblock: jede Zeile ein Spiel, jede Spalte ein Spieler.</p></div>`;
+    if (!s.games.length && !rp.start.any) return `<div class="empty"><h3>Noch keine Spiele</h3><p class="muted">Hier entsteht der Spielblock: jede Zeile ein Spiel, jede Spalte ein Spieler.</p></div>`;
     let h = `<section><p class="small muted">Tippe auf ein Spiel, um es zu ändern oder zu löschen. Ein dicker Strich trennt die Runden.</p><div class="pad"><table><thead><tr><th>#</th><th>Spiel</th>${nm.map((p) => `<th>${esc(p)}</th>`).join("")}</tr></thead><tbody>`;
+    if (rp.start.any) {
+      h += `<tr class="roundend"><td class="num muted">–</td><td><div>Übertrag</div><div class="gtype">${rp.start.unit === "euro" ? "in Euro" : "frühere Abende"}</div></td>${rp.start.values.map((v) => `<td class="v ${cls(v)}">${fmtVal(v, rp.start.unit)}</td>`).join("")}</tr>`;
+    }
     rp.results.forEach((r, i) => {
       const g = s.games[i];
       h += `<tr data-act="edit-game" data-i="${i}" class="${r.roundEnd ? "roundend" : ""}"><td class="num muted">${i + 1}</td><td><div>${g.kind === "solo" ? "Solo" : "Normal"} <span class="num">${fmtN(r.base)}</span>${r.mult !== 1 ? ` <span class="mult">×${fmtN(r.mult)}</span>` : ""}</div><div class="gtype">${r.triggers.length ? "löst Bock aus" : g.kind === "solo" ? (g.soloWon ? "gewonnen" : "verloren") : ""}</div></td>` +
@@ -488,7 +537,7 @@
   }
 
   function resultText(s, rp, nm) {
-    const bal = DK.balances(rp.totals, rp.S);
+    const bal = DK.money(rp);
     const order = nm.map((_, i) => i).sort((a, b) => bal[b] - bal[a]);
     let t = `${s.name} (${fmtDate(s.created)})\n` + order.map((i) => `${nm[i]}: ${sgn(rp.totals[i])} Tacken${rp.S.tackenCent ? ", " + euro(bal[i]) : ""}`).join("\n");
     const tr = DK.transfers(bal);
@@ -497,7 +546,7 @@
   }
 
   function tabAbrechnung(s, rp, nm) {
-    const S = rp.S, bal = DK.balances(rp.totals, S);
+    const S = rp.S, bal = DK.money(rp);
     const stat = nm.map(() => ({ g: 0, w: 0, so: 0, sw: 0 }));
     s.games.forEach((g) => {
       for (const p of g.active || []) {
@@ -511,7 +560,7 @@
     nm.map((_, i) => i).sort((a, b) => bal[b] - bal[a]).forEach((i) => {
       h += `<tr><td>${esc(nm[i])}</td><td></td><td class="v ${cls(rp.totals[i])}">${sgn(rp.totals[i])}</td>${S.tackenCent ? `<td class="v ${cls(bal[i])}">${euro(bal[i])}</td>` : ""}<td class="v">${stat[i].w} / ${stat[i].g}</td><td class="v">${stat[i].sw} / ${stat[i].so}</td></tr>`;
     });
-    h += `</tbody></table></div>${S.schreibweise === "nurGewinner" ? `<p class="small muted">Es wurden nur Gewinner-Tacken geschrieben. Der Betrag rechnet gegen den Durchschnitt der Runde.</p>` : ""}</section>`;
+    h += `</tbody></table></div>${rp.start.any ? `<p class="small muted">Inklusive Übertrag von vorherigen Abenden (${rp.start.unit === "euro" ? "in Euro" : "in Tacken"}).</p>` : ""}${S.schreibweise === "nurGewinner" ? `<p class="small muted">Es wurden nur Gewinner-Tacken geschrieben. Der Betrag rechnet gegen den Durchschnitt der Runde.</p>` : ""}</section>`;
     if (S.tackenCent) {
       const tr = DK.transfers(bal);
       h += `<section><h3>Wer zahlt wem?</h3>${tr.length ? `<div class="transfers">${tr.map(([a, b, x]) => `<div class="tr"><b>${esc(nm[a])}</b><span class="muted">zahlt an</span><b>${esc(nm[b])}</b><span class="amt">${euro(x)}</span></div>`).join("")}</div>` : `<p class="muted">Alle stehen auf null. Niemand muss zahlen.</p>`}
@@ -825,6 +874,17 @@
       case "neu-up": { const i = +el.dataset.i; if (i > 0) { [neu.players[i - 1], neu.players[i]] = [neu.players[i], neu.players[i - 1]]; if (neu.startDealer === i) neu.startDealer = i - 1; else if (neu.startDealer === i - 1) neu.startDealer = i; } render(); break; }
       case "neu-dealer": neu.startDealer = +el.dataset.i; render(); break;
       case "neu-start": startAbend(); break;
+      case "neu-unit": neu.startUnit = el.dataset.v; neu.startOpen = true; render(); break;
+      case "neu-sign": { const k = neu.players[+el.dataset.i].toLowerCase(); neu.startVals[k] = flipSign(neu.startVals[k]); neu.startOpen = true; render(); break; }
+      case "start-edit": { const st = DK.startValues(s); startEdit = { unit: st.unit, vals: st.values.map((v) => (v ? String(v).replace(".", ",") : "")) }; render(); break; }
+      case "start-cancel": startEdit = null; render(); break;
+      case "abend-unit": startEdit.unit = el.dataset.v; render(); break;
+      case "abend-sign": startEdit.vals[+el.dataset.i] = flipSign(startEdit.vals[+el.dataset.i]); render(); break;
+      case "start-save": {
+        const vals = s.players.map((_, i) => parseNum(startEdit.vals[i]));
+        if (vals.some((v) => v !== 0)) s.start = { unit: startEdit.unit, values: vals }; else delete s.start;
+        startEdit = null; s.updated = Date.now(); save(); render(); toast("Startwerte gespeichert"); break;
+      }
       case "tab": tab = el.dataset.tab; render(); break;
       case "new-game": openSheet(null); break;
       case "edit-game": openSheet(+el.dataset.i); break;
@@ -892,6 +952,15 @@
   document.addEventListener("input", (e) => {
     const el = e.target;
     if (el.dataset.neu) { neu[el.dataset.neu] = el.value; return; }
+    if (el.dataset.sv) {
+      const i = +el.dataset.i;
+      let unit, vals, n;
+      if (el.dataset.sv === "neu") { neu.startVals[neu.players[i].toLowerCase()] = el.value; unit = neu.startUnit; vals = neu.players.map((p) => neu.startVals[p.toLowerCase()]); n = neu.players.length; }
+      else if (startEdit) { startEdit.vals[i] = el.value; unit = startEdit.unit; vals = startEdit.vals; n = current().players.length; }
+      const sumEl = document.getElementById(el.dataset.sv + "-svsum");
+      if (sumEl && vals) sumEl.textContent = startSumText(unit, vals, n);
+      return;
+    }
     if (el.dataset.d === "tacken") { draft.tacken = el.value.replace(/[^0-9]/g, "").slice(0, 4); if (el.value !== draft.tacken) el.value = draft.tacken; updatePreview(); document.querySelectorAll('[data-act="d-tset"]').forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.v === draft.tacken))); }
   });
 

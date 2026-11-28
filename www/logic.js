@@ -211,7 +211,8 @@
     let dealer = session.startDealer || 0;
     let adv = 0;
     const queue = [];
-    const totals = session.players.map(() => 0);
+    const st = startValues(session);
+    const totals = st.tacken.slice();
     const results = [];
     const extraBock = session.bockExtra || []; // [{afterGame: index}] von Hand nachgetragen
 
@@ -252,6 +253,7 @@
       S,
       results,
       totals,
+      start: st,
       next: {
         dealer,
         sitting: sitOut(dealer, n, S),
@@ -267,13 +269,38 @@
   }
 
   /** Geldbeträge in Cent je Spieler. Bei "nur Gewinner" gegen den Durchschnitt. */
-  function balances(totals, S) {
+  /**
+   * Startwerte (Übertrag von früheren Abenden).
+   * session.start = { unit: "tacken" | "euro", values: [Zahl je Spieler] }
+   * Tacken zählen in den Punkten, Euro direkt im Geld.
+   */
+  function startValues(session) {
+    const n = session.players.length;
+    const st = session.start || {};
+    const vals = Array.from({ length: n }, (_, i) => Number((st.values || [])[i]) || 0);
+    const euro = st.unit === "euro";
+    return {
+      unit: euro ? "euro" : "tacken",
+      values: vals,
+      tacken: euro ? vals.map(() => 0) : vals,
+      cents: euro ? vals.map((v) => Math.round(v * 100)) : vals.map(() => 0),
+      any: vals.some((v) => v !== 0),
+    };
+  }
+
+  /** Geldbeträge in Cent je Spieler. Bei "nur Gewinner" gegen den Durchschnitt. Euro-Startwerte kommen dazu. */
+  function balances(totals, S, startCents) {
     const cent = Number(S.tackenCent) || 0;
+    const add = (i) => (startCents ? startCents[i] || 0 : 0);
     if (S.schreibweise === "nurGewinner") {
       const avg = totals.reduce((a, b) => a + b, 0) / (totals.length || 1);
-      return totals.map((t) => (t - avg) * cent);
+      return totals.map((t, i) => (t - avg) * cent + add(i));
     }
-    return totals.map((t) => t * cent);
+    return totals.map((t, i) => t * cent + add(i));
+  }
+  /** Geld eines durchgerechneten Abends (inklusive Übertrag). */
+  function money(rp) {
+    return balances(rp.totals, rp.S, rp.start.cents);
   }
 
   /** Möglichst wenige Zahlungen, damit alle ausgeglichen sind. Eingabe in Cent. */
@@ -336,7 +363,7 @@
 
   const api = {
     BOCK_NAMES, AUTO_TRIGGERS, uid, dopplungsStufen, dopplungen, defaultSettings, normalizeSettings, sitOut, baseTacken,
-    evalGame, bockTriggers, replay, balances, transfers, pflichtOffen, validateGame, euro,
+    evalGame, bockTriggers, replay, balances, money, startValues, transfers, pflichtOffen, validateGame, euro,
   };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   root.DK = api;
