@@ -5,7 +5,7 @@
   const SK = window.SK;
   const QS = window.QS;
   const KL = window.KL;
-  const APP_VERSION = "3.2.1";
+  const APP_VERSION = "3.2.2";
   const LS_KEY = "kreuzdame.v2";
   const BK_KEY = "kreuzdame.sicherungen";
   const TRASH_DAYS = 30;
