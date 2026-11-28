@@ -1,0 +1,7 @@
+{
+  "appId": "de.simaehlmann.kreuzdame",
+  "appName": "Kreuzdame",
+  "webDir": "www",
+  "android": { "backgroundColor": "#0e342d" },
+  "ios": { "backgroundColor": "#0e342d", "contentInset": "never" }
+}

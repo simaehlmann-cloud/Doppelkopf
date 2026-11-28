@@ -1,0 +1,79 @@
+# Kreuzdame – der Doppelkopf-Block
+
+Spiele eintragen, Bock mitzählen, am Ende sauber abrechnen. Läuft im Browser, als Android-App und als iPhone-App.
+
+## Was die App kann
+
+- **Spiel eintragen in drei Schritten:** Gewinner antippen (beim Solo: „Solo“, dann gewonnen oder verloren, dann den Solisten), Tacken eintragen, fertig.
+- **Zusatztacken** als Zahl oder zum Antippen (Fuchs gefangen, Voller, Karlchen, Gegen die Alten …). Eigene Begriffe lassen sich anlegen.
+- **Verdoppeln mit Pflichtansage:** Ein einfaches Re oder Kontra zählt nicht. Ein ×2-Knopf verdoppelt bei jedem Druck: Gegenansage (Re auf Kontra oder umgekehrt) ×2, Sub ×4, In ×8. Sub und In lassen sich ausschalten.
+- **Eigene Faktoren** für weitere Hausregeln, werden multipliziert.
+- **Tackenwert** einstellbar, Standard 10 Cent.
+- **Bock und Doppelbock:** automatisch bei verlorenem Solo, bei einer Gegenansage, bei 0 Tacken. Eigene Auslöser wie „Herz-Fehl geht durch“ zum Antippen. Überlagern oder hinten anhängen, höchste Stufe einstellbar.
+- **Geber reihum** wird angezeigt. Bei 5 Spielern setzt der Geber aus, bei 6 Spielern Geber und Gegenüber, oder von Hand.
+- **Solo-Varianten:** Solist ×3 (Standard), Solo zählt doppelt, Aussetzer zahlt beim Solo mit.
+- **Schreibweise:** Gewinner plus / Verlierer minus oder nur Gewinner schreiben (Abrechnung gegen den Durchschnitt).
+- **Abrechnung in Euro** mit „Wer zahlt wem?“ und Teilen per WhatsApp.
+- **Korrekturen:** jedes Spiel ändern oder löschen, mit „Rückgängig“. Alles wird sofort neu gerechnet.
+- **Pflichtsolo**, geplante Rundenzahl mit Ansage der letzten Runde, ewige Tabelle und Statistik.
+- Bildschirm bleibt an, solange ein Abend läuft. Funktioniert offline. Automatische Sicherungen und Sicherungsdatei.
+
+## Aufbau
+
+| Ordner / Datei | Inhalt |
+| --- | --- |
+| `www/` | Die eigentliche App (HTML, CSS, JavaScript). Wird für Browser, Android und iOS gleich verwendet. |
+| `www/logic.js` | Rechenkern: Wertung, Bock, Geber, Abrechnung. Ohne Oberfläche, darum gut testbar. |
+| `www/app.js` | Oberfläche, Speicher, Teilen, Sicherung. |
+| `test/` | Automatische Tests für den Rechenkern (`npm test`). |
+| `android/` | Android-Projekt (Capacitor). |
+| `ios/` | iOS-Projekt für Xcode (Capacitor). |
+| `resources/` | Quellbilder für App-Symbol und Startbild. |
+| `.github/workflows/` | Automatische Tests, APK-Bau und Veröffentlichung der Web-App. |
+
+Die Daten liegen nur auf dem Gerät (im Speicher der App bzw. des Browsers). Es gibt keinen Server.
+
+## Browser-Version
+
+Nach jedem Hochladen auf `main` veröffentlicht GitHub die Web-App automatisch unter
+**https://simaehlmann-cloud.github.io/Doppelkopf/**.
+Auf dem Handy über „Zum Startbildschirm hinzufügen“ installieren, dann startet sie wie eine App und läuft offline.
+
+Lokal ausprobieren: `npm start` und dann http://localhost:8080 öffnen.
+
+## Android (APK)
+
+GitHub baut bei jedem Hochladen automatisch eine APK:
+
+1. Im Repository auf **Actions** → **Android-APK bauen** → den neuesten Lauf öffnen.
+2. Unten bei **Artifacts** „Kreuzdame-APK“ herunterladen und entpacken.
+3. Die `.apk` aufs Handy schicken und öffnen. Android fragt einmal, ob Apps aus dieser Quelle installiert werden dürfen.
+
+Wer einen Versions-Tag hochlädt (z. B. `v2.0.0`), bekommt die APK zusätzlich unter **Releases**.
+
+**Für den Google Play Store** braucht es ein Entwicklerkonto (einmalig 25 $) und eine signierte App (`.aab`):
+Android Studio öffnen (`npm run android`), dann *Build → Generate Signed App Bundle*. Den Schlüssel (`.jks`) gut aufheben und nie ins Repository legen.
+
+## iPhone (App Store)
+
+Dafür braucht es einen Mac mit Xcode und ein Apple-Entwicklerkonto (99 € im Jahr).
+
+1. Repository auf den Mac klonen, dann `npm ci` und `npx cap sync ios`.
+2. `npm run ios` öffnet das Projekt in Xcode.
+3. Unter *Signing & Capabilities* das eigene Team wählen. Mit angeschlossenem iPhone kann man direkt testen.
+4. *Product → Archive* und über den Organizer zu App Store Connect hochladen.
+
+## Entwickeln
+
+```bash
+npm ci          # Abhängigkeiten installieren
+npm test        # Tests des Rechenkerns
+npm run sync    # Änderungen in www/ in die Android- und iOS-Projekte kopieren
+npm run assets  # App-Symbole und Startbilder aus resources/ neu erzeugen
+```
+
+Nach Änderungen an Dateien in `www/` die Versionsnummer in `www/sw.js` (`CACHE`) erhöhen, damit installierte Web-Apps das Update laden.
+
+## Schriften
+
+Bricolage Grotesque, Inter und JetBrains Mono liegen in `www/fonts/` und stehen unter der SIL Open Font License 1.1. Sie werden lokal ausgeliefert, damit die App offline funktioniert und keine Daten an Google Fonts gehen.

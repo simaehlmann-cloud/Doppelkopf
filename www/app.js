@@ -1,0 +1,978 @@
+/* Kreuzdame – Oberfläche, Speicher und Gerätefunktionen */
+(function () {
+  "use strict";
+  const DK = window.DK;
+  const APP_VERSION = "2.1.0";
+  const LS_KEY = "kreuzdame.v2";
+  const BK_KEY = "kreuzdame.sicherungen";
+  const MON = ["Jan", "Feb", "Mär", "Apr", "Mai", "Jun", "Jul", "Aug", "Sep", "Okt", "Nov", "Dez"];
+
+  /* ---------- Gerät (Capacitor in der App, sonst Browser) ---------- */
+  const Cap = window.Capacitor;
+  const isNative = !!(Cap && Cap.isNativePlatform && Cap.isNativePlatform());
+  const plugin = (name) => (Cap && Cap.Plugins ? Cap.Plugins[name] : null);
+
+  /* ---------- Daten ---------- */
+  let DATA = emptyData();
+  function emptyData() {
+    return { version: 2, players: [], defaults: DK.defaultSettings(), sessions: {} };
+  }
+  function normalize(d) {
+    const out = Object.assign(emptyData(), d || {});
+    out.players = Array.isArray(out.players) ? out.players.filter((p) => p && p.id && p.name) : [];
+    out.defaults = DK.normalizeSettings(out.defaults);
+    out.sessions = out.sessions && typeof out.sessions === "object" ? out.sessions : {};
+    for (const s of Object.values(out.sessions)) {
+      s.settings = DK.normalizeSettings(s.settings);
+      s.games = Array.isArray(s.games) ? s.games : [];
+      s.bockExtra = Array.isArray(s.bockExtra) ? s.bockExtra : [];
+      s.playerIds = Array.isArray(s.playerIds) ? s.playerIds : [];
+      // Ältere oder importierte Abende: fehlende Spieler-IDs nachtragen
+      if (s.playerIds.length !== (s.players || []).length) {
+        s.playerIds = (s.players || []).map((name) => ensurePlayer(out, name).id);
+      }
+    }
+    return out;
+  }
+  function ensurePlayer(d, name) {
+    const n = String(name).trim();
+    let p = d.players.find((x) => x.name.toLowerCase() === n.toLowerCase());
+    if (!p) {
+      p = { id: DK.uid(), name: n };
+      d.players.push(p);
+    }
+    return p;
+  }
+  function playerName(s, i) {
+    const id = s.playerIds[i];
+    const p = DATA.players.find((x) => x.id === id);
+    return p ? p.name : s.players[i];
+  }
+  function names(s) {
+    return s.players.map((_, i) => playerName(s, i));
+  }
+
+  function load() {
+    try {
+      const raw = localStorage.getItem(LS_KEY);
+      if (raw) DATA = normalize(JSON.parse(raw));
+    } catch (e) {
+      DATA = emptyData();
+      toast("Gespeicherte Daten konnten nicht gelesen werden. Unter Einstellungen → Sicherung findest du ältere Stände.");
+    }
+  }
+  let lastSnapshot = 0;
+  function save(opts) {
+    const json = JSON.stringify(DATA);
+    try {
+      localStorage.setItem(LS_KEY, json);
+    } catch (e) {
+      // Speicher voll: automatische Sicherungen im Gerät opfern, damit der aktuelle Stand sicher ist.
+      try {
+        localStorage.removeItem(BK_KEY);
+        localStorage.setItem(LS_KEY, json);
+        toast("Der Gerätespeicher ist knapp. Speichere bitte eine Sicherungsdatei.");
+      } catch (e2) {
+        toast("Speichern fehlgeschlagen. Bitte sofort eine Sicherungsdatei speichern.");
+      }
+    }
+    const now = Date.now();
+    if ((opts && opts.snapshot) || now - lastSnapshot > 10 * 60 * 1000) {
+      lastSnapshot = now;
+      snapshot();
+    }
+  }
+  /** Automatische Sicherung: die letzten 10 Stände im Gerät, in der App zusätzlich als Datei. */
+  function snapshot() {
+    const json = JSON.stringify(DATA);
+    try {
+      const list = JSON.parse(localStorage.getItem(BK_KEY) || "[]");
+      list.unshift({ ts: Date.now(), games: countGames(), data: json });
+      while (list.length > 10) list.pop();
+      // Passt es nicht mehr in den Speicher, fallen die ältesten Sicherungen weg.
+      for (;;) {
+        try { localStorage.setItem(BK_KEY, JSON.stringify(list)); break; }
+        catch (e) { if (list.length <= 1) { localStorage.removeItem(BK_KEY); break; } list.pop(); }
+      }
+    } catch (e) {
+      /* Sicherung im Gerät überspringen */
+    }
+    const fs = plugin("Filesystem");
+    if (isNative && fs) {
+      fs.writeFile({ path: "kreuzdame-sicherung.json", data: json, directory: "DATA", encoding: "utf8" }).catch(() => {});
+    }
+  }
+  function countGames() {
+    return Object.values(DATA.sessions).reduce((a, s) => a + (s.demo ? 0 : s.games.length), 0);
+  }
+  function backups() {
+    try {
+      return JSON.parse(localStorage.getItem(BK_KEY) || "[]");
+    } catch (e) {
+      return [];
+    }
+  }
+
+  /* ---------- Hilfen ---------- */
+  const $ = (s) => document.querySelector(s);
+  function esc(v) {
+    return String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+  }
+  const sgn = (n) => (n > 0 ? "+" + fmtN(n) : n < 0 ? "−" + fmtN(Math.abs(n)) : "0");
+  const fmtN = (n) => (Number.isInteger(n) ? String(n) : n.toFixed(1).replace(".", ","));
+  const cls = (n) => (n > 0 ? "pos" : n < 0 ? "neg" : "");
+  const euro = DK.euro;
+  const fmtDate = (ts) => new Date(ts).toLocaleDateString("de-DE", { day: "2-digit", month: "2-digit", year: "numeric" });
+  const plural = (n, one, many) => (n === 1 ? one : many);
+
+  let toastTimer;
+  function toast(text, action) {
+    let el = $(".toast");
+    if (!el) {
+      el = document.createElement("div");
+      el.className = "toast";
+      el.setAttribute("role", "status");
+      document.body.appendChild(el);
+    }
+    el.innerHTML = `<span>${esc(text)}</span>${action ? `<button type="button">${esc(action.label)}</button>` : ""}`;
+    if (action) el.querySelector("button").onclick = () => { el.remove(); action.run(); };
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => el.remove(), action ? 6000 : 2600);
+  }
+
+  /* ---------- Routing ---------- */
+  let route = "start", routeArg = null, tab = "stand", armed = null;
+  function parseHash() {
+    const h = (location.hash || "").replace(/^#/, "");
+    if (h.startsWith("abend-")) { route = "abend"; routeArg = h.slice(6); }
+    else if (["start", "neu", "einstellungen", "statistik"].includes(h)) { route = h; routeArg = null; }
+    else { route = "start"; routeArg = null; }
+  }
+  function go(h) {
+    if (location.hash === "#" + h) { parseHash(); render(); } else location.hash = h;
+  }
+  window.addEventListener("hashchange", () => {
+    parseHash();
+    closeSheet(true);
+    tab = "stand";
+    armed = null;
+    render();
+    window.scrollTo(0, 0);
+  });
+  const current = () => (route === "abend" ? DATA.sessions[routeArg] : null);
+
+  function render() {
+    document.querySelectorAll("[data-nav]").forEach((a) => {
+      const on = a.dataset.nav === route || ((route === "neu" || route === "abend") && a.dataset.nav === "start");
+      if (on) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current");
+    });
+    const app = $("#app");
+    if (route === "neu") app.innerHTML = viewNeu();
+    else if (route === "einstellungen") app.innerHTML = viewEinstellungen();
+    else if (route === "statistik") app.innerHTML = viewStatistik();
+    else if (route === "abend") { const s = current(); app.innerHTML = s ? viewAbend(s) : viewMissing(); }
+    else app.innerHTML = viewStart();
+    renderSheet();
+    updateWakeLock();
+  }
+  function viewMissing() {
+    return `<main class="wrap"><div class="empty"><h2>Diesen Abend gibt es nicht mehr</h2><p class="muted">Vielleicht wurde er gelöscht.</p><a class="btn primary" href="#start">Zur Startseite</a></div></main>`;
+  }
+
+  /* ---------- Bildschirm wach halten ---------- */
+  let wakeSentinel = null, wakeWanted = false;
+  async function updateWakeLock() {
+    const s = current();
+    const want = !!(s && !s.closed && s.settings.wachHalten && document.visibilityState === "visible");
+    if (want === wakeWanted && (!want || wakeSentinel || isNative)) return;
+    wakeWanted = want;
+    try {
+      const ka = plugin("KeepAwake");
+      if (isNative && ka) { want ? await ka.keepAwake() : await ka.allowSleep(); return; }
+      if (want && navigator.wakeLock) {
+        wakeSentinel = await navigator.wakeLock.request("screen");
+        wakeSentinel.addEventListener("release", () => { wakeSentinel = null; wakeWanted = false; });
+      } else if (!want && wakeSentinel) {
+        await wakeSentinel.release();
+        wakeSentinel = null;
+      }
+    } catch (e) {
+      wakeSentinel = null; // Nicht unterstützt oder abgelehnt: dann eben nicht.
+    }
+  }
+  document.addEventListener("visibilitychange", () => { wakeWanted = false; wakeSentinel = null; updateWakeLock(); });
+
+  /* ---------- Teilen, Kopieren, Datei ---------- */
+  async function shareText(title, text) {
+    const sh = plugin("Share");
+    try {
+      if (isNative && sh) { await sh.share({ title, text, dialogTitle: title }); return; }
+      if (navigator.share) { await navigator.share({ title, text }); return; }
+    } catch (e) {
+      if (e && (e.name === "AbortError" || /cancel/i.test(String(e.message)))) return;
+    }
+    window.open("https://wa.me/?text=" + encodeURIComponent(text), "_blank", "noopener");
+  }
+  async function copyText(text) {
+    try {
+      await navigator.clipboard.writeText(text);
+      toast("In die Zwischenablage kopiert");
+    } catch (e) {
+      const ta = document.createElement("textarea");
+      ta.value = text;
+      ta.setAttribute("readonly", "");
+      ta.style.position = "fixed";
+      ta.style.opacity = "0";
+      document.body.appendChild(ta);
+      ta.select();
+      let ok = false;
+      try { ok = document.execCommand("copy"); } catch (e2) { ok = false; }
+      ta.remove();
+      toast(ok ? "In die Zwischenablage kopiert" : "Kopieren geht hier leider nicht");
+    }
+  }
+  async function exportFile() {
+    const json = JSON.stringify(DATA, null, 1);
+    const name = `kreuzdame-${new Date().toISOString().slice(0, 10)}.json`;
+    const fs = plugin("Filesystem"), sh = plugin("Share");
+    try {
+      if (isNative && fs && sh) {
+        const w = await fs.writeFile({ path: name, data: json, directory: "CACHE", encoding: "utf8" });
+        await sh.share({ title: "Kreuzdame-Sicherung", files: [w.uri], dialogTitle: "Sicherung speichern" });
+        return;
+      }
+      const blob = new Blob([json], { type: "application/json" });
+      if (navigator.canShare && navigator.canShare({ files: [new File([blob], name)] })) {
+        await navigator.share({ files: [new File([blob], name, { type: "application/json" })], title: "Kreuzdame-Sicherung" });
+        return;
+      }
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(blob);
+      a.download = name;
+      document.body.appendChild(a);
+      a.click();
+      setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
+      toast("Sicherung wird heruntergeladen");
+    } catch (e) {
+      if (e && e.name === "AbortError") return;
+      copyText(json);
+    }
+  }
+  function importJSON(text) {
+    let v;
+    try { v = JSON.parse(text); } catch (e) { toast("Die Datei ist keine Kreuzdame-Sicherung."); return; }
+    if (!v || typeof v !== "object" || !v.sessions) { toast("Die Datei ist keine Kreuzdame-Sicherung."); return; }
+    snapshot(); // alten Stand vorher sichern
+    DATA = normalize(v);
+    save({ snapshot: true });
+    render();
+    toast("Sicherung übernommen. Der alte Stand liegt in den Sicherungen.");
+  }
+
+  /* ---------- Karten-Grafik ---------- */
+  function cardSVG(rank, suit, red) {
+    const c = red ? "#c2342a" : "#16201c";
+    const g = { club: "♣", heart: "♥", diamond: "♦", spade: "♠" }[suit];
+    const corner = `<text x="11" y="27" font-family="Bricolage Grotesque, sans-serif" font-weight="800" font-size="22" fill="${c}">${rank}</text><text x="12" y="47" font-size="18" fill="${c}">${g}</text>`;
+    return `<svg viewBox="0 0 118 170" aria-hidden="true"><rect x="1" y="1" width="116" height="168" rx="10" fill="#fbfcfb" stroke="#cfd8d3"/>${corner}<g transform="rotate(180 59 85)">${corner}</g><rect x="26" y="36" width="66" height="98" rx="6" fill="none" stroke="${c}" stroke-opacity=".25"/><text x="59" y="104" text-anchor="middle" font-size="52" fill="${c}">${g}</text></svg>`;
+  }
+
+  /* ---------- Startseite ---------- */
+  const sortedSessions = () => Object.values(DATA.sessions).sort((a, b) => (b.updated || b.created) - (a.updated || a.created));
+
+  function allTime() {
+    const m = {};
+    for (const s of Object.values(DATA.sessions)) {
+      if (s.demo) continue;
+      const rp = DK.replay(s);
+      const bal = DK.balances(rp.totals, rp.S);
+      s.playerIds.forEach((id, i) => {
+        const e = (m[id] = m[id] || { id, name: playerName(s, i), pts: 0, cents: 0, abende: 0, games: 0, won: 0, solos: 0, solosWon: 0 });
+        e.pts += rp.totals[i];
+        e.cents += bal[i];
+        e.abende++;
+      });
+      s.games.forEach((g, gi) => {
+        const r = rp.results[gi];
+        for (const p of g.active || []) {
+          const e = m[s.playerIds[p]];
+          if (!e) continue;
+          e.games++;
+          const won = g.kind === "solo" ? (p === g.soloist ? g.soloWon : !g.soloWon) : (g.winners || []).includes(p);
+          if (won) e.won++;
+          if (g.kind === "solo" && p === g.soloist) { e.solos++; if (g.soloWon) e.solosWon++; }
+        }
+        void r;
+      });
+    }
+    return Object.values(m).sort((a, b) => b.cents - a.cents || b.pts - a.pts);
+  }
+
+  function viewStart() {
+    const ss = sortedSessions();
+    const open = ss.find((s) => !s.closed && !s.demo);
+    const top = allTime().slice(0, 6);
+    let h = `<section class="hero"><div class="wrap">
+      <div><h1>Auf geht’s zur nächsten <em>DOKO-Runde</em></h1>
+      <p class="lead">Gewinner antippen, Tacken eintragen, fertig. Bock, Geber und Abrechnung zählt Kreuzdame mit.</p>
+      <div class="ctas">${open ? `<a class="btn gold" href="#abend-${esc(open.id)}">Weiterspielen: ${esc(open.name)}</a><a class="btn ghost-light" href="#neu">Neuer Abend</a>` : `<a class="btn gold" href="#neu">Neuen Spielabend starten</a>`}</div></div>
+      <div class="fan">${cardSVG("D", "club")}${cardSVG("10", "heart", true)}${cardSVG("A", "diamond", true)}</div>
+    </div></section><main class="wrap">`;
+    h += `<section><div class="sec-head"><h2>Spielabende</h2>${ss.length ? `<a class="linkbtn" href="#neu">Neuer Abend</a>` : ""}</div>`;
+    if (!ss.length) {
+      h += `<div class="empty"><h3>Noch kein Abend eingetragen</h3><p class="muted">Leg einen Abend an, wählt eure Regeln, und los geht’s. Oder schau dir zuerst einen Beispielabend an.</p><div class="row"><a class="btn primary" href="#neu">Ersten Abend anlegen</a><button class="btn" data-act="demo">Beispielabend ansehen</button></div></div>`;
+    } else {
+      h += `<div class="sessions">` + ss.slice(0, 15).map((s) => {
+        const d = new Date(s.created);
+        const rp = DK.replay(s);
+        const nm = names(s);
+        let lead = null;
+        rp.totals.forEach((v, i) => { if (!lead || v > lead[0]) lead = [v, i]; });
+        return `<a class="srow" href="#abend-${esc(s.id)}"><div class="date"><b>${d.getDate()}</b><span>${MON[d.getMonth()]}</span></div>
+        <div style="min-width:0"><div class="row" style="gap:6px"><b>${esc(s.name)}</b>${s.demo ? `<span class="pill demo">Beispiel</span>` : ""}${!s.closed && !s.demo ? `<span class="pill live">läuft</span>` : ""}${rp.next.level && !s.closed ? `<span class="pill bock">${DK.BOCK_NAMES[rp.next.level]}</span>` : ""}</div>
+        <div class="who">${s.games.length} ${plural(s.games.length, "Spiel", "Spiele")} · ${nm.map(esc).join(", ")}</div></div>
+        <div class="num small ${cls(lead ? lead[0] : 0)}">${lead && s.games.length ? esc(nm[lead[1]]) + " " + sgn(lead[0]) : ""}</div></a>`;
+      }).join("") + `</div>`;
+    }
+    h += `</section>`;
+    if (top.length) {
+      h += `<section><div class="sec-head"><h2>Ewige Tabelle</h2><a class="linkbtn" href="#statistik">Alle Zahlen</a></div><div class="leader">` +
+        top.map((p, i) => `<div class="lcard"><span class="rank">${i + 1}.</span><span class="nm">${esc(p.name)}</span><span class="pt ${cls(p.cents)}">${euro(p.cents)}</span><span class="small muted">${p.abende} ${plural(p.abende, "Abend", "Abende")} · ${p.games ? Math.round((p.won / p.games) * 100) : 0} % gewonnen</span></div>`).join("") + `</div></section>`;
+    }
+    h += `<section><h2>Eure Regeln</h2><div class="panel" style="display:flex;flex-direction:column;gap:10px"><p class="muted">${esc(rulesSummary(DATA.defaults))}</p><div><a class="btn small" href="#einstellungen">Regeln anpassen</a></div></div></section>`;
+    h += `<section><div class="teaser"><span class="suit" aria-hidden="true">♠</span><div><h3>Skat kommt später dazu</h3><p class="muted small">Eure Spieler und Abende bleiben dabei erhalten.</p></div></div></section></main>`;
+    return h;
+  }
+
+  function rulesSummary(S) {
+    const p = [];
+    p.push(S.tackenCent ? `${fmtN(S.tackenCent)} Cent pro Tacken` : "ohne Geld");
+    p.push("Verdoppeln bis " + DK.dopplungsStufen(S).slice(-1)[0] + " (×" + Math.pow(2, DK.dopplungsStufen(S).length) + ")");
+    const f = S.faktoren.filter((x) => x.on).map((x) => `${x.name} ×${fmtN(Number(x.mult))}`);
+    if (f.length) p.push(f.join(", "));
+    p.push(S.bock ? `Bock bis ${DK.BOCK_NAMES[S.bockMax]}` : "ohne Bock");
+    p.push(S.soloModus === "doppelt" ? "Solo zählt doppelt" : "Solist ×3");
+    if (S.schreibweise === "nurGewinner") p.push("nur Gewinner schreiben");
+    if (S.pflichtsolo) p.push(`${S.pflichtAnzahl} Pflichtsolo`);
+    p.push(S.aussetzen === "geber" ? "Geber setzt aus" : "Aussetzer von Hand");
+    return p.join(" · ");
+  }
+
+  /* ---------- Neuer Abend ---------- */
+  let neu = null;
+  function initNeu() {
+    const last = sortedSessions().find((s) => !s.demo);
+    neu = {
+      name: "Spielabend " + new Date().toLocaleDateString("de-DE", { day: "numeric", month: "long" }),
+      players: last ? names(last) : [],
+      startDealer: 0,
+      newName: "",
+    };
+  }
+  function viewNeu() {
+    if (!neu) initNeu();
+    const n = neu.players.length;
+    const known = DATA.players.map((p) => p.name).filter((p) => !neu.players.some((x) => x.toLowerCase() === p.toLowerCase()));
+    let h = `<main class="wrap"><section><h2>Neuer Spielabend</h2>
+      <div class="field"><label class="label" for="neu-name">Name</label><input class="input" id="neu-name" data-neu="name" value="${esc(neu.name)}" maxlength="60"></div></section>
+      <section><div class="sec-head"><h3>Wer spielt mit?</h3><span class="small muted">${n} von 4 bis 6 · in Sitzreihenfolge</span></div>`;
+    if (n) {
+      h += `<div class="seats">` + neu.players.map((p, i) => `<div class="seat"><span class="n">${i + 1}</span><b>${esc(p)}</b>
+        <button class="iconbtn" data-act="neu-dealer" data-i="${i}" aria-pressed="${neu.startDealer === i}" aria-label="${esc(p)} gibt zuerst">G</button>
+        <button class="iconbtn" data-act="neu-up" data-i="${i}" aria-label="${esc(p)} nach oben" ${i === 0 ? "disabled" : ""}>↑</button>
+        <button class="iconbtn" data-act="neu-del" data-i="${i}" aria-label="${esc(p)} entfernen">✕</button></div>`).join("") +
+        `</div><p class="small muted">„G“ markiert, wer das erste Spiel gibt. Die Reihenfolge ist die Sitzordnung im Uhrzeigersinn.</p>`;
+    }
+    h += `<form class="addform" data-form="addplayer"><input class="input" id="neu-new" placeholder="Name eintippen" maxlength="24" value="${esc(neu.newName)}" data-neu="newName" autocomplete="off" enterkeyhint="done"><button class="btn" type="submit" ${n >= 6 ? "disabled" : ""}>Hinzufügen</button></form>`;
+    if (known.length && n < 6) h += `<div class="chips">` + known.map((p) => `<button class="chip" data-act="neu-add" data-name="${esc(p)}">+ ${esc(p)}</button>`).join("") + `</div>`;
+    h += `</section><section><h3>Regeln</h3><p class="small muted">${esc(rulesSummary(DATA.defaults))}</p><p class="small muted">Das sind deine Standardregeln. Du kannst sie für diesen Abend später im Reiter „Regeln“ ändern.</p></section>
+      <section>${n < 4 ? `<p class="err">Es fehlen noch ${4 - n} ${plural(4 - n, "Spieler", "Spieler")}.</p>` : ""}<button class="btn primary block" data-act="neu-start" ${n < 4 || n > 6 ? "disabled" : ""}>Abend starten</button></section></main>`;
+    return h;
+  }
+  function addPlayer(name) {
+    name = String(name || "").trim().replace(/\s+/g, " ").slice(0, 24);
+    if (!name) return;
+    if (neu.players.some((p) => p.toLowerCase() === name.toLowerCase())) { toast(name + " sitzt schon am Tisch"); return; }
+    if (neu.players.length >= 6) { toast("Mehr als 6 Spieler gehen nicht"); return; }
+    neu.players.push(name);
+    neu.newName = "";
+  }
+  function startAbend() {
+    const ids = neu.players.map((n) => ensurePlayer(DATA, n).id);
+    const s = {
+      id: DK.uid(), name: neu.name.trim() || "Spielabend", created: Date.now(), updated: Date.now(),
+      players: neu.players.map((n) => ensurePlayer(DATA, n).name), playerIds: ids, startDealer: neu.startDealer,
+      settings: JSON.parse(JSON.stringify(DATA.defaults)), games: [], bockExtra: [], closed: false,
+    };
+    DATA.sessions[s.id] = s;
+    save();
+    neu = null;
+    go("abend-" + s.id);
+  }
+
+  /* ---------- Abend ---------- */
+  function viewAbend(s) {
+    const rp = DK.replay(s), S = rp.S, n = s.players.length, nx = rp.next, nm = names(s);
+    let h = `<div class="ehead"><div class="wrap"><div class="sec-head"><h1>${esc(s.name)}</h1>${s.demo ? `<span class="pill demo" style="color:var(--felt-ink)">Beispiel</span>` : ""}</div><div class="status">`;
+    if (s.closed) h += `<span class="st"><b>Abgeschlossen</b> · ${fmtDate(s.created)}</span>`;
+    else {
+      h += `<span class="st">Runde <b>${nx.round}${S.geplanteRunden ? " von " + S.geplanteRunden : ""}</b> · Spiel <b>${nx.inRound}</b></span>`;
+      if (S.showDealer) h += `<span class="st">Geber <b>${esc(nm[nx.dealer])}</b></span>`;
+      if (n > 4) h += `<span class="st">Setzt aus <b>${nx.sitting ? nx.sitting.map((i) => esc(nm[i])).join(", ") : "von Hand wählen"}</b></span>`;
+      if (nx.level) h += `<span class="st bock">Nächstes Spiel <b>${DK.BOCK_NAMES[nx.level]} ×${fmtN(Math.pow(S.bockMult, nx.level))}</b></span>`;
+    }
+    h += `</div><div class="tabs" role="tablist">` +
+      [["stand", "Stand"], ["spiele", `Spiele (${s.games.length})`], ["abrechnung", "Abrechnung"], ["regeln", "Regeln"]]
+        .map(([k, l]) => `<button role="tab" data-act="tab" data-tab="${k}" aria-selected="${tab === k}">${l}</button>`).join("") +
+      `</div></div></div><main class="wrap">`;
+    if (tab === "stand") h += tabStand(s, rp, nm);
+    else if (tab === "spiele") h += tabSpiele(s, rp, nm);
+    else if (tab === "abrechnung") h += tabAbrechnung(s, rp, nm);
+    else h += tabRegeln(s);
+    h += `</main>`;
+    if (!s.closed) h += `<button class="btn primary fab" data-act="new-game">+ Spiel eintragen</button>`;
+    return h;
+  }
+
+  function tabStand(s, rp, nm) {
+    const S = rp.S, nx = rp.next;
+    const bal = DK.balances(rp.totals, S);
+    const order = nm.map((_, i) => i).sort((a, b) => rp.totals[b] - rp.totals[a]);
+    let h = "";
+    if (!s.closed && nx.lastRound) h += `<div class="banner"><span><b>Letzte Runde!</b> Noch ${nx.gamesLeftInRound} ${plural(nx.gamesLeftInRound, "Spiel", "Spiele")}, dann ist die geplante Rundenzahl erreicht.</span></div>`;
+    if (!s.closed && nx.plannedDone) h += `<div class="banner"><span><b>Geplante Runden geschafft.</b> Zeit für die Abrechnung.</span><button class="btn small" data-act="close">Abend beenden</button></div>`;
+    h += `<section><div class="board">` + order.map((i) => {
+      const out = !s.closed && nx.sitting && nx.sitting.includes(i);
+      return `<div class="pcard ${out ? "out" : ""}"><span class="nm"><span>${esc(nm[i])}</span>${!s.closed && S.showDealer && nx.dealer === i ? `<span class="badge geber">Geber</span>` : ""}${out && nx.dealer !== i ? `<span class="badge">setzt aus</span>` : ""}</span>
+        <span class="pt ${cls(rp.totals[i])}">${sgn(rp.totals[i])}</span>${S.tackenCent ? `<span class="eur">${euro(bal[i])}</span>` : ""}</div>`;
+    }).join("") + `</div></section>`;
+    if (!s.games.length) {
+      h += `<div class="empty"><h3>Das erste Spiel wartet</h3><p class="muted">Tippe auf „Spiel eintragen“, wähle die Gewinner und trage die Tacken ein. Den Rest rechnet die App.</p></div>`;
+    } else {
+      const gi = s.games.length - 1, g = s.games[gi], r = rp.results[gi];
+      h += `<section><div class="sec-head"><h3>Letztes Spiel</h3><button class="linkbtn" data-act="edit-game" data-i="${gi}">Ändern</button></div>
+        <div class="panel" style="display:flex;flex-direction:column;gap:6px"><div><b>${esc(gameTitle(g, nm))}</b> · <span class="num">${fmtN(r.base)} Tacken${r.mult !== 1 ? " × " + fmtN(r.mult) : ""}</span></div>
+        <div class="small muted">${(g.active || []).map((p) => `${esc(nm[p])} <span class="num ${cls(r.scores[p])}">${sgn(r.scores[p] || 0)}</span>`).join(" · ")}</div>
+        ${r.triggers.length ? `<div class="small" style="color:var(--gold);font-weight:700">Bockrunde: ${esc(r.triggers.join(", "))}</div>` : ""}</div></section>`;
+    }
+    if (S.pflichtsolo) {
+      const po = DK.pflichtOffen(s);
+      h += `<section><h3>Pflichtsoli</h3><div class="chips">${nm.map((p, i) => `<span class="chip static">${esc(p)} <span class="num ${po[i] ? "neg" : "pos"}">${po[i] ? po[i] + " offen" : "erledigt"}</span></span>`).join("")}</div></section>`;
+    }
+    if (S.bock && !s.closed) {
+      const q = nx.queue;
+      h += `<section><div class="sec-head"><h3>Bock</h3><button class="btn small" data-act="bock-add">Bockrunde von Hand</button></div>
+        <p class="small muted">${q.some((x) => x > 0) ? `Kommende Spiele: ${q.map((x) => (x ? "×" + fmtN(Math.pow(S.bockMult, x)) : "×1")).join(" · ")}` : "Gerade keine Bockrunde offen."}</p>
+        ${s.bockExtra.length ? `<button class="linkbtn small" style="align-self:flex-start" data-act="bock-undo">Letzte Bockrunde von Hand zurücknehmen</button>` : ""}</section>`;
+    }
+    h += `<section><div class="row">${s.closed ? `<button class="btn" data-act="reopen">Abend wieder öffnen</button>` : `<button class="btn" data-act="close">Abend beenden</button>`}
+      <button class="btn danger ${armed === "del-session" ? "armed" : ""}" data-act="del-session">${armed === "del-session" ? "Wirklich löschen?" : "Abend löschen"}</button></div></section>`;
+    return h;
+  }
+
+  function gameTitle(g, nm) {
+    if (g.kind === "solo") return `Solo ${nm[g.soloist] || "?"} ${g.soloWon ? "gewonnen" : "verloren"}${g.pflicht ? " (Pflicht)" : ""}`;
+    return "Gewinner: " + (g.winners || []).map((p) => nm[p]).join(" & ");
+  }
+
+  function tabSpiele(s, rp, nm) {
+    if (!s.games.length) return `<div class="empty"><h3>Noch keine Spiele</h3><p class="muted">Hier entsteht der Spielblock: jede Zeile ein Spiel, jede Spalte ein Spieler.</p></div>`;
+    let h = `<section><p class="small muted">Tippe auf ein Spiel, um es zu ändern oder zu löschen. Ein dicker Strich trennt die Runden.</p><div class="pad"><table><thead><tr><th>#</th><th>Spiel</th>${nm.map((p) => `<th>${esc(p)}</th>`).join("")}</tr></thead><tbody>`;
+    rp.results.forEach((r, i) => {
+      const g = s.games[i];
+      h += `<tr data-act="edit-game" data-i="${i}" class="${r.roundEnd ? "roundend" : ""}"><td class="num muted">${i + 1}</td><td><div>${g.kind === "solo" ? "Solo" : "Normal"} <span class="num">${fmtN(r.base)}</span>${r.mult !== 1 ? ` <span class="mult">×${fmtN(r.mult)}</span>` : ""}</div><div class="gtype">${r.triggers.length ? "löst Bock aus" : g.kind === "solo" ? (g.soloWon ? "gewonnen" : "verloren") : ""}</div></td>` +
+        nm.map((_, pi) => { const v = r.scores[pi]; return v === undefined ? `<td class="v tie">·</td>` : `<td class="v ${cls(v)}">${sgn(v)}</td>`; }).join("") + `</tr>`;
+    });
+    h += `<tr><td></td><td><b>Summe</b></td>${rp.totals.map((v) => `<td class="sum ${cls(v)}">${sgn(v)}</td>`).join("")}</tr></tbody></table></div></section>`;
+    return h;
+  }
+
+  function resultText(s, rp, nm) {
+    const bal = DK.balances(rp.totals, rp.S);
+    const order = nm.map((_, i) => i).sort((a, b) => bal[b] - bal[a]);
+    let t = `${s.name} (${fmtDate(s.created)})\n` + order.map((i) => `${nm[i]}: ${sgn(rp.totals[i])} Tacken${rp.S.tackenCent ? ", " + euro(bal[i]) : ""}`).join("\n");
+    const tr = DK.transfers(bal);
+    if (rp.S.tackenCent && tr.length) t += "\n\nWer zahlt wem:\n" + tr.map(([a, b, x]) => `${nm[a]} → ${nm[b]}: ${euro(x)}`).join("\n");
+    return t + "\n\nGeschrieben mit Kreuzdame";
+  }
+
+  function tabAbrechnung(s, rp, nm) {
+    const S = rp.S, bal = DK.balances(rp.totals, S);
+    const stat = nm.map(() => ({ g: 0, w: 0, so: 0, sw: 0 }));
+    s.games.forEach((g) => {
+      for (const p of g.active || []) {
+        stat[p].g++;
+        const won = g.kind === "solo" ? (p === g.soloist ? g.soloWon : !g.soloWon) : (g.winners || []).includes(p);
+        if (won) stat[p].w++;
+        if (g.kind === "solo" && p === g.soloist) { stat[p].so++; if (g.soloWon) stat[p].sw++; }
+      }
+    });
+    let h = `<section><h3>Punkte und Geld</h3><div class="pad"><table><thead><tr><th>Spieler</th><th></th><th>Tacken</th>${S.tackenCent ? "<th>Betrag</th>" : ""}<th>Gewonnen</th><th>Soli</th></tr></thead><tbody>`;
+    nm.map((_, i) => i).sort((a, b) => bal[b] - bal[a]).forEach((i) => {
+      h += `<tr><td>${esc(nm[i])}</td><td></td><td class="v ${cls(rp.totals[i])}">${sgn(rp.totals[i])}</td>${S.tackenCent ? `<td class="v ${cls(bal[i])}">${euro(bal[i])}</td>` : ""}<td class="v">${stat[i].w} / ${stat[i].g}</td><td class="v">${stat[i].sw} / ${stat[i].so}</td></tr>`;
+    });
+    h += `</tbody></table></div>${S.schreibweise === "nurGewinner" ? `<p class="small muted">Es wurden nur Gewinner-Tacken geschrieben. Der Betrag rechnet gegen den Durchschnitt der Runde.</p>` : ""}</section>`;
+    if (S.tackenCent) {
+      const tr = DK.transfers(bal);
+      h += `<section><h3>Wer zahlt wem?</h3>${tr.length ? `<div class="transfers">${tr.map(([a, b, x]) => `<div class="tr"><b>${esc(nm[a])}</b><span class="muted">zahlt an</span><b>${esc(nm[b])}</b><span class="amt">${euro(x)}</span></div>`).join("")}</div>` : `<p class="muted">Alle stehen auf null. Niemand muss zahlen.</p>`}
+        <p class="small muted">${fmtN(S.tackenCent)} Cent pro Tacken.</p></section>`;
+    }
+    h += `<section><div class="row"><button class="btn primary" data-act="share">Ergebnis teilen</button><button class="btn" data-act="copy">Kopieren</button></div></section>`;
+    return h;
+  }
+
+  function tabRegeln(s) {
+    return `<section><div class="note">Diese Regeln gelten nur für diesen Abend. Wenn du etwas änderst, rechnet die App alle bisherigen Spiele neu.</div>
+      <div class="row"><button class="btn small" data-act="rules-from-default">Meine Standardregeln übernehmen</button><button class="btn small" data-act="rules-to-default">Als Standard speichern</button></div></section>` + settingsForm(s.settings, "abend");
+  }
+
+  /* ---------- Einstellungen ---------- */
+  const SEL = {
+    aussetzen: [["geber", "Der Geber (bei 6 Spielern: Geber und Gegenüber)"], ["manuell", "Bei jedem Spiel von Hand wählen"]],
+    soloModus: [["standard", "Solist ×3, jeder Gegner ×1"], ["doppelt", "Solo zählt doppelt (Spielwert ×2, dann ×3)"]],
+    schreibweise: [["nullsumme", "Gewinner plus, Verlierer minus"], ["nurGewinner", "Nur Gewinner schreiben, Abrechnung gegen den Durchschnitt"]],
+    bockModus: [["stapeln", "Überlagern: Bock auf Bock wird Doppelbock"], ["anhaengen", "Hinten anhängen: es bleibt beim einfachen Bock"]],
+    bockMax: [["1", "Bock"], ["2", "Doppelbock"], ["3", "Dreifachbock"], ["4", "Vierfachbock"]],
+  };
+  function sw(scope, key, val, label, hint) {
+    const id = `s-${scope}-${key}`;
+    return `<div class="srule"><div class="txt"><label for="${id}">${label}</label>${hint ? `<div class="hint">${hint}</div>` : ""}</div><span class="switch"><input type="checkbox" id="${id}" data-set="${key}" data-scope="${scope}" ${val ? "checked" : ""}><span></span></span></div>`;
+  }
+  function sel(scope, key, val, label, hint) {
+    const id = `s-${scope}-${key}`;
+    return `<div class="srule wide"><div class="txt"><label for="${id}">${label}</label>${hint ? `<div class="hint">${hint}</div>` : ""}</div><select class="input" id="${id}" data-set="${key}" data-scope="${scope}">${SEL[key].map(([k, l]) => `<option value="${k}" ${String(val) === k ? "selected" : ""}>${l}</option>`).join("")}</select></div>`;
+  }
+  function numf(scope, key, val, label, hint, step) {
+    const id = `s-${scope}-${key}`;
+    return `<div class="srule"><div class="txt"><label for="${id}">${label}</label>${hint ? `<div class="hint">${hint}</div>` : ""}</div><input class="input numin" style="width:96px" type="text" inputmode="decimal" id="${id}" data-set="${key}" data-scope="${scope}" data-num="1" value="${esc(fmtN(Number(val)))}" ${step ? `data-step="${step}"` : ""}></div>`;
+  }
+  function listEditor(scope, key, items, valKey, valLabel, addLabel) {
+    return `<div class="srule wide"><div class="listed">${items.map((it, i) => `<div class="lrow ${valKey ? "" : "noval"}">
+        <input class="input" aria-label="Name" data-list="${key}" data-i="${i}" data-f="name" data-scope="${scope}" value="${esc(it.name)}" maxlength="40">
+        ${valKey ? `<input class="input numin" aria-label="${valLabel}" inputmode="decimal" data-list="${key}" data-i="${i}" data-f="${valKey}" data-scope="${scope}" value="${esc(valKey === "mult" ? "×" + fmtN(Number(it.mult)) : fmtN(Number(it[valKey])))}">` : ""}
+        <span class="switch" title="Anzeigen"><input type="checkbox" aria-label="${esc(it.name)} verwenden" data-list="${key}" data-i="${i}" data-f="on" data-scope="${scope}" ${it.on ? "checked" : ""}><span></span></span>
+        <button class="iconbtn" data-act="list-del" data-list="${key}" data-i="${i}" data-scope="${scope}" aria-label="${esc(it.name)} löschen">✕</button></div>`).join("")}
+      <button class="btn small" style="align-self:flex-start" data-act="list-add" data-list="${key}" data-scope="${scope}">+ ${addLabel}</button></div></div>`;
+  }
+  function settingsForm(S, scope) {
+    let h = `<section class="sgroup"><header><h3>Tisch und Geber</h3></header>
+      ${sw(scope, "showDealer", S.showDealer, "Anzeigen, wer gibt und mischt", "Rückt nach jedem Spiel reihum weiter.")}
+      ${sel(scope, "aussetzen", S.aussetzen, "Wer setzt aus, wenn mehr als 4 am Tisch sind?")}
+      ${numf(scope, "geplanteRunden", S.geplanteRunden, "Geplante Runden pro Abend", "0 heißt offen. Eine Runde ist vorbei, wenn jeder einmal gegeben hat. Die App sagt die letzte Runde an.")}
+      ${sw(scope, "wachHalten", S.wachHalten, "Bildschirm bleibt an, solange der Abend läuft")}
+    </section>
+    <section class="sgroup"><header><h3>Tacken und Geld</h3></header>
+      ${numf(scope, "tackenCent", S.tackenCent, "Cent pro Tacken", "0 schaltet die Umrechnung in Euro aus.")}
+      ${sel(scope, "schreibweise", S.schreibweise, "Wie wird geschrieben?")}
+      ${sel(scope, "soloModus", S.soloModus, "Wert eines Solos")}
+      ${sw(scope, "aussetzerImSolo", S.aussetzerImSolo, "Aussetzer zahlt beim Solo mit", "Er zählt dann als weiterer Gegenspieler, der Solist bekommt bzw. zahlt das Vierfache.")}
+    </section>
+    <section class="sgroup"><header><h3>Ansagen und Verdoppeln</h3><p class="small muted">Ihr spielt mit Pflichtansage: Ein einfaches Re oder Kontra zählt nicht. Re auf Kontra (oder Kontra auf Re) verdoppelt, danach kann noch Sub und zuletzt In kommen. Beispiel: 3 Tacken mit Sub ergibt 12.</p></header>
+      ${sw(scope, "subErlaubt", S.subErlaubt, "„Sub“ erlaubt (nochmal ×2)")}
+      ${sw(scope, "inErlaubt", S.inErlaubt, "„In“ erlaubt (nochmal ×2, danach ist Schluss)")}
+    </section>
+    <section class="sgroup"><header><h3>Eigene Faktoren</h3><p class="small muted">Für weitere Hausregeln, die den Spielwert vervielfachen. Werden beim Eintragen angetippt.</p></header>
+      ${listEditor(scope, "faktoren", S.faktoren, "mult", "Faktor", "Faktor hinzufügen")}
+    </section>
+    <section class="sgroup"><header><h3>Zusatztacken</h3><p class="small muted">Werden beim Eintragen angetippt und zum Spielwert addiert. Der Wert sagt, wie viele Tacken ein Antippen bringt.</p></header>
+      ${listEditor(scope, "zusatz", S.zusatz, "tacken", "Tacken", "Begriff hinzufügen")}
+    </section>
+    <section class="sgroup"><header><h3>Bockrunden</h3></header>
+      ${sw(scope, "bock", S.bock, "Mit Bockrunden spielen", "Eine Bockrunde hat so viele Spiele, wie Spieler am Tisch sitzen.")}
+      ${numf(scope, "bockMult", S.bockMult, "Faktor pro Bock-Stufe", "Üblich ist ×2: Bock ×2, Doppelbock ×4.")}
+      ${sel(scope, "bockMax", S.bockMax, "Höchste Stufe")}
+      ${sel(scope, "bockModus", S.bockModus, "Neue Bockrunde während einer Bockrunde")}
+      <div class="srule wide"><div class="txt"><b>Erkennt die App selbst</b></div></div>
+      ${sw(scope, "bockAuto.soloVerloren", S.bockAuto.soloVerloren, DK.AUTO_TRIGGERS.soloVerloren)}
+      ${sw(scope, "bockAuto.gegenansage", S.bockAuto.gegenansage, DK.AUTO_TRIGGERS.gegenansage, "Wenn beim Eintragen mindestens einmal ×2 gedrückt wurde.")}
+      ${sw(scope, "bockAuto.nullTacken", S.bockAuto.nullTacken, DK.AUTO_TRIGGERS.nullTacken)}
+      <div class="srule wide"><div class="txt"><b>Zum Antippen beim Eintragen</b><div class="hint">Eigene Auslöser, z. B. „Herz-Fehl geht durch“.</div></div></div>
+      ${listEditor(scope, "bockEigene", S.bockEigene, null, null, "Auslöser hinzufügen")}
+    </section>
+    <section class="sgroup"><header><h3>Pflichtsolo</h3></header>
+      ${sw(scope, "pflichtsolo", S.pflichtsolo, "Mit Pflichtsolo spielen", "Die App zeigt an, wer sein Pflichtsolo noch spielen muss.")}
+      ${numf(scope, "pflichtAnzahl", S.pflichtAnzahl, "Pflichtsoli pro Spieler und Abend")}
+      ${sw(scope, "pflichtGeberBleibt", S.pflichtGeberBleibt, "Nach einem Pflichtsolo gibt derselbe Geber noch einmal")}
+    </section>
+    <section class="sgroup"><header><h3>Hausregeln-Notiz</h3><p class="small muted">Für alles, was die App nicht rechnen muss, z. B. „Zweite Herz-Zehn sticht die erste“.</p></header>
+      <div class="srule wide"><textarea class="input" style="font-family:var(--f-body);font-size:.95rem" data-set="notiz" data-scope="${scope}" aria-label="Hausregeln-Notiz" maxlength="2000">${esc(S.notiz)}</textarea></div>
+    </section>`;
+    return h;
+  }
+
+  function viewEinstellungen() {
+    const bks = backups();
+    return `<main class="wrap"><section><h2>Einstellungen</h2><p class="muted">Diese Regeln gelten für jeden neuen Abend. Einen laufenden Abend änderst du in seinem Reiter „Regeln“.</p></section>
+      ${settingsForm(DATA.defaults, "default")}
+      <section class="sgroup"><header><h3>Spieler</h3><p class="small muted">Umbenennen ändert den Namen in allen Abenden und in der Statistik.</p></header>
+        <div class="srule wide"><div class="listed">${DATA.players.length ? DATA.players.map((p) => `<div class="lrow noval" style="grid-template-columns:1fr auto"><input class="input" aria-label="Name von ${esc(p.name)}" data-player="${esc(p.id)}" value="${esc(p.name)}" maxlength="24"><button class="iconbtn" data-act="player-del" data-id="${esc(p.id)}" aria-label="${esc(p.name)} löschen" ${playerInUse(p.id) ? "disabled title=\"Spielt in einem Abend mit\"" : ""}>✕</button></div>`).join("") : `<p class="small muted">Noch keine Spieler. Sie kommen beim ersten Abend dazu.</p>`}</div></div>
+      </section>
+      <section class="sgroup"><header><h3>Sicherung</h3><p class="small muted">Die Daten liegen nur auf diesem Gerät. Die App legt automatisch Sicherungen an. Für einen Handywechsel speicherst du eine Sicherungsdatei, z. B. in Google Drive, iCloud oder per WhatsApp an dich selbst.</p></header>
+        <div class="srule wide"><div class="row"><button class="btn small primary" data-act="export">Sicherungsdatei speichern</button><label class="btn small" for="imp-file">Sicherungsdatei laden</label><input type="file" id="imp-file" accept="application/json,.json" hidden></div></div>
+        <div class="srule wide"><details><summary>Automatische Sicherungen (${bks.length})</summary><div class="listed" style="margin-top:8px">${bks.length ? bks.map((b, i) => `<div class="row" style="justify-content:space-between"><span class="small">${new Date(b.ts).toLocaleString("de-DE", { dateStyle: "short", timeStyle: "short" })} · ${b.games} Spiele</span><button class="btn small" data-act="restore" data-i="${i}">Wiederherstellen</button></div>`).join("") : `<p class="small muted">Noch keine.</p>`}</div></details></div>
+      </section>
+      <p class="small muted">Kreuzdame ${APP_VERSION}${isNative ? " · App" : " · Browser"}</p></main>`;
+  }
+  function playerInUse(id) {
+    return Object.values(DATA.sessions).some((s) => s.playerIds.includes(id));
+  }
+  function scopeSettings(scope) {
+    if (scope === "abend") { const s = current(); return s ? s.settings : null; }
+    return DATA.defaults;
+  }
+  function touchScope(scope) {
+    if (scope === "abend") { const s = current(); if (s) s.updated = Date.now(); }
+    save();
+  }
+
+  /* ---------- Statistik ---------- */
+  function viewStatistik() {
+    const t = allTime();
+    if (!t.length) return `<main class="wrap"><section><h2>Statistik</h2><div class="empty"><p class="muted">Sobald ihr einen Abend gespielt habt, steht hier, wer über alle Abende vorne liegt. Beispielabende zählen nicht mit.</p><a class="btn primary" href="#neu">Abend anlegen</a></div></section></main>`;
+    return `<main class="wrap"><section><h2>Statistik über alle Abende</h2><p class="small muted">Beispielabende zählen nicht mit.</p>
+      <div class="pad"><table><thead><tr><th>Spieler</th><th></th><th>Geld</th><th>Tacken</th><th>Abende</th><th>Spiele</th><th>Gewonnen</th><th>Soli</th></tr></thead><tbody>` +
+      t.map((p) => `<tr><td><b>${esc(p.name)}</b></td><td></td><td class="v ${cls(p.cents)}">${euro(p.cents)}</td><td class="v ${cls(p.pts)}">${sgn(p.pts)}</td><td class="v">${p.abende}</td><td class="v">${p.games}</td><td class="v">${p.games ? Math.round((p.won / p.games) * 100) : 0} %</td><td class="v">${p.solosWon} / ${p.solos}</td></tr>`).join("") +
+      `</tbody></table></div></section></main>`;
+  }
+
+  /* ---------- Spiel eintragen ---------- */
+  let draft = null;
+  function newDraft(s, editIndex) {
+    if (editIndex != null) {
+      const g = JSON.parse(JSON.stringify(s.games[editIndex]));
+      return Object.assign({ zusatz: {}, zusatzFrei: 0, faktoren: [], bockHand: [], dopplungen: 0 }, g, { editIndex, tacken: String(g.tacken) });
+    }
+    const rp = DK.replay(s), n = s.players.length;
+    let active;
+    if (rp.next.sitting) active = s.players.map((_, i) => i).filter((i) => !rp.next.sitting.includes(i));
+    else {
+      const prev = s.games[s.games.length - 1];
+      active = prev && n > 4 ? prev.active.slice() : s.players.map((_, i) => i).filter((i) => n === 4 || i !== rp.next.dealer).slice(0, 4);
+    }
+    return { kind: "normal", soloWon: null, soloist: null, winners: [], active, tacken: "", zusatz: {}, zusatzFrei: 0, faktoren: [], dopplungen: 0, bockHand: [], pflicht: false, editIndex: null };
+  }
+  function openSheet(editIndex) {
+    const s = current();
+    if (!s) return;
+    draft = newDraft(s, editIndex);
+    armed = null;
+    renderSheet();
+    document.body.style.overflow = "hidden";
+    const first = $("#sheet .inner");
+    if (first) first.scrollTop = 0;
+  }
+  function closeSheet(silent) {
+    draft = null;
+    document.body.style.overflow = "";
+    if (!silent) renderSheet();
+  }
+  function draftGame() {
+    const g = JSON.parse(JSON.stringify(draft));
+    delete g.editIndex;
+    g.tacken = String(g.tacken).trim() === "" ? "" : Math.round(Number(String(g.tacken).replace(",", ".")) || 0);
+    if (g.kind === "solo") { delete g.winners; } else { delete g.soloist; delete g.soloWon; g.pflicht = false; }
+    for (const k of Object.keys(g.zusatz)) if (!g.zusatz[k]) delete g.zusatz[k];
+    return g;
+  }
+  function draftLevel(s) {
+    const games = draft.editIndex != null ? s.games.slice(0, draft.editIndex) : s.games;
+    const extra = s.bockExtra.filter((e) => e.afterGame < games.length - 0);
+    return DK.replay(Object.assign({}, s, { games, bockExtra: extra })).next.level;
+  }
+  function renderSheet() {
+    const root = $("#sheet");
+    const s = current();
+    if (!draft || !s) { root.innerHTML = ""; return; }
+    const S = DK.normalizeSettings(s.settings), nm = names(s), n = nm.length, d = draft;
+    const solo = d.kind === "solo";
+    const level = draftLevel(s);
+    let h = `<div class="sheet" data-act="sheet-bg"><div class="inner" role="dialog" aria-modal="true" aria-labelledby="sh-t"><div class="wrap">
+      <header><h2 id="sh-t">${d.editIndex != null ? `Spiel ${d.editIndex + 1} ändern` : `Spiel ${s.games.length + 1} eintragen`}</h2><button class="iconbtn" data-act="close-sheet" aria-label="Schließen">✕</button></header>
+      <div class="seg big" role="group" aria-label="Spielart"><button data-act="d-kind" data-v="normal" aria-pressed="${!solo}">Normalspiel</button><button data-act="d-kind" data-v="solo" aria-pressed="${solo}">Solo</button></div>`;
+    if (n > 4) {
+      h += `<details ${S.aussetzen === "manuell" || d.active.length !== 4 ? "open" : ""}><summary>Am Tisch: ${d.active.map((i) => esc(nm[i])).join(", ")}</summary><div class="chips" style="margin-top:10px">${nm.map((p, i) => `<button class="chip" data-act="d-active" data-i="${i}" aria-pressed="${d.active.includes(i)}">${esc(p)}</button>`).join("")}</div></details>`;
+    }
+    if (solo) {
+      h += `<section><span class="label">Ergebnis</span><div class="seg" role="group" aria-label="Solo gewonnen oder verloren"><button data-act="d-solowon" data-v="1" aria-pressed="${d.soloWon === true}">Gewonnen</button><button data-act="d-solowon" data-v="0" aria-pressed="${d.soloWon === false}">Verloren</button></div></section>
+        <section><span class="label">Wer hat das Solo gespielt?</span><div class="chips">${d.active.map((i) => `<button class="chip win" data-act="d-soloist" data-i="${i}" aria-pressed="${d.soloist === i}">${esc(nm[i])}</button>`).join("")}</div>
+        ${S.pflichtsolo ? `<label class="row" style="justify-content:space-between"><span>Pflichtsolo${S.pflichtGeberBleibt ? " (Geber gibt danach noch einmal)" : ""}</span><span class="switch"><input type="checkbox" data-d="pflicht" ${d.pflicht ? "checked" : ""}><span></span></span></label>` : ""}</section>`;
+    } else {
+      h += `<section><span class="label">Wer hat gewonnen?</span><div class="chips">${d.active.map((i) => `<button class="chip win" data-act="d-winner" data-i="${i}" aria-pressed="${d.winners.includes(i)}">${esc(nm[i])}</button>`).join("")}</div></section>`;
+    }
+    h += `<section><label class="label" for="d-tacken">Tacken</label><div class="stepper"><button data-act="d-tstep" data-v="-1" aria-label="Ein Tacken weniger">−</button><input class="input" id="d-tacken" data-d="tacken" type="text" inputmode="numeric" value="${esc(d.tacken)}" placeholder="0" autocomplete="off"><button data-act="d-tstep" data-v="1" aria-label="Ein Tacken mehr">+</button></div>
+      <div class="chips">${[1, 2, 3, 4, 5, 6, 8].map((v) => `<button class="chip" data-act="d-tset" data-v="${v}" aria-pressed="${String(d.tacken) === String(v)}">${v}</button>`).join("")}</div></section>`;
+    const stufen = DK.dopplungsStufen(S), dop = Math.min(d.dopplungen || 0, stufen.length);
+    h += `<section><span class="label">Verdoppelt?</span><div class="dopp"><button class="iconbtn" data-act="d-dopp" data-v="-1" aria-label="Eine Verdoppelung zurück" ${dop ? "" : "disabled"}>−</button>
+      <button class="btn ${dop ? "gold" : ""} dopp-x2" data-act="d-dopp" data-v="1" ${dop >= stufen.length ? "disabled" : ""}>×2<span class="small">${dop < stufen.length ? esc(stufen[dop]) : "Schluss"}</span></button>
+      <span class="dopp-state"><b class="num">×${Math.pow(2, dop)}</b><span class="small muted">${dop ? esc(stufen.slice(0, dop).join(" → ")) : "nicht verdoppelt"}</span></span></div>
+      <p class="small muted">Pflichtansage: ein einfaches Re oder Kontra zählt nicht. Jeder Druck verdoppelt: ${esc(stufen.join(", dann "))}.</p></section>`;
+    const zs = S.zusatz.filter((z) => z.on);
+    h += `<section><span class="label">Zusatztacken</span>`;
+    if (zs.length) h += `<div class="chips">${zs.map((z) => { const c = d.zusatz[z.id] || 0; return `<button class="chip" data-act="d-zus" data-id="${esc(z.id)}" aria-pressed="${c > 0}">${esc(z.name)}${Number(z.tacken) !== 1 ? ` (${fmtN(Number(z.tacken))})` : ""}${c > 1 ? ` <span class="cnt">${c}</span>` : ""}</button>`; }).join("")}</div>
+      ${Object.values(d.zusatz).some((c) => c > 0) ? `<p class="small muted">Nochmal antippen zählt eins mehr. <button class="linkbtn" data-act="d-zus-reset">Zurücksetzen</button></p>` : ""}`;
+    h += `<div class="row" style="justify-content:space-between"><span>Weitere Zusatztacken</span><span class="mini"><button data-act="d-free" data-v="-1" aria-label="Weniger">−</button><span>${sgn(d.zusatzFrei)}</span><button data-act="d-free" data-v="1" aria-label="Mehr">+</button></span></div></section>`;
+    const fs = S.faktoren.filter((f) => f.on);
+    if (fs.length || level) {
+      h += `<section><span class="label">${fs.length ? "Weitere Faktoren" : "Bock"}</span><div class="chips">${fs.map((f) => `<button class="chip" data-act="d-fak" data-id="${esc(f.id)}" aria-pressed="${d.faktoren.includes(f.id)}">${esc(f.name)} ×${fmtN(Number(f.mult))}</button>`).join("")}
+        ${level ? `<span class="chip static" style="background:var(--gold);border-color:var(--gold);color:var(--gold-ink)">${DK.BOCK_NAMES[level]} ×${fmtN(Math.pow(S.bockMult, level))}</span>` : ""}</div></section>`;
+    }
+    if (S.bock) {
+      const own = S.bockEigene.filter((b) => b.on);
+      h += `<section><span class="label">Löst dieses Spiel eine Bockrunde aus?</span><div class="chips">${own.map((b) => `<button class="chip" data-act="d-bock" data-id="${esc(b.id)}" aria-pressed="${d.bockHand.includes(b.id)}">${esc(b.name)}</button>`).join("")}<button class="chip" data-act="d-bock" data-id="hand" aria-pressed="${d.bockHand.includes("hand")}">Ja, von Hand</button></div>
+        <p class="small muted" id="d-auto"></p></section>`;
+    }
+    h += `<div class="footer"><div class="preview" id="d-prev"></div><div class="row">${d.editIndex != null ? `<button class="btn danger" data-act="del-game">Löschen</button>` : ""}<button class="btn" data-act="close-sheet">Abbrechen</button><button class="btn primary" style="flex:1" data-act="save-game" id="d-save">Speichern</button></div></div>
+      </div></div></div>`;
+    const keep = root.querySelector(".inner") ? root.querySelector(".inner").scrollTop : 0;
+    root.innerHTML = h;
+    const inner = root.querySelector(".inner");
+    if (inner) inner.scrollTop = keep;
+    updatePreview();
+  }
+  function updatePreview() {
+    const s = current();
+    const el = $("#d-prev");
+    if (!s || !el || !draft) return;
+    const nm = names(s);
+    const g = draftGame();
+    const probs = DK.validateGame(g, nm.length);
+    const sv = $("#d-save");
+    if (sv) sv.disabled = probs.length > 0;
+    const S = DK.normalizeSettings(s.settings);
+    const level = draftLevel(s);
+    const sitting = nm.map((_, i) => i).filter((i) => !g.active.includes(i));
+    const r = DK.evalGame(g, S, level, sitting);
+    const auto = $("#d-auto");
+    if (auto) {
+      const t = S.bock ? DK.bockTriggers(Object.assign({}, g, { bockHand: [] }), S, r) : [];
+      auto.textContent = t.length ? "Automatisch erkannt: " + t.join(", ") : "";
+    }
+    if (probs.length) { el.innerHTML = `<div class="err">${esc(probs[0])}</div>`; return; }
+    const cent = S.tackenCent;
+    const parts = r.parts.map((p) => `${p.label} ×${fmtN(p.mult)}`).join(" · ");
+    el.innerHTML = `<div class="big"><b>${fmtN(r.base)} Tacken${r.mult !== 1 ? ` × ${fmtN(r.mult)} = ${fmtN(r.value)}` : ""}</b>${cent ? `<span class="num small muted">${euro(Math.abs(r.value) * cent)} ${g.kind === "solo" ? "je Gegenspieler" : "je Spieler"}</span>` : ""}</div>
+      ${parts ? `<div class="small muted">${esc(parts)}</div>` : ""}
+      <div class="small">${g.active.map((p) => `${esc(nm[p])} <b class="num ${cls(r.scores[p] || 0)}">${sgn(r.scores[p] || 0)}</b>`).join(" · ")}</div>`;
+  }
+  function saveGame() {
+    const s = current();
+    if (!s || !draft) return;
+    const g = draftGame();
+    if (DK.validateGame(g, s.players.length).length) return;
+    const idx = draft.editIndex;
+    if (idx != null) s.games[idx] = g; else s.games.push(g);
+    s.updated = Date.now();
+    save();
+    closeSheet();
+    render();
+    const rp = DK.replay(s);
+    const r = rp.results[idx != null ? idx : rp.results.length - 1];
+    toast(idx != null ? "Geändert. Alles ist neu gerechnet." : r && r.triggers.length ? "Gespeichert. Bockrunde kommt!" : "Gespeichert");
+  }
+  function deleteGame(s, idx) {
+    const removed = s.games.splice(idx, 1)[0];
+    const oldExtra = JSON.parse(JSON.stringify(s.bockExtra));
+    s.bockExtra = s.bockExtra.map((e) => (e.afterGame >= idx ? { afterGame: e.afterGame - 1 } : e));
+    s.updated = Date.now();
+    save();
+    closeSheet();
+    render();
+    toast(`Spiel ${idx + 1} gelöscht`, { label: "Rückgängig", run: () => { s.games.splice(idx, 0, removed); s.bockExtra = oldExtra; save(); render(); toast("Wiederhergestellt"); } });
+  }
+
+  /* ---------- Beispielabend ---------- */
+  function makeDemo() {
+    const P = ["Anna", "Ben", "Clara", "David", "Emil"];
+    const ids = P.map(() => DK.uid());
+    const s = { id: DK.uid(), name: "Beispielabend", demo: true, created: Date.now(), updated: Date.now(), players: P, playerIds: ids, startDealer: 0, settings: JSON.parse(JSON.stringify(DATA.defaults)), games: [], bockExtra: [], closed: false };
+    const plan = [
+      { kind: "normal", w: [1, 2], tacken: 2, zusatz: { fuchs: 1 } },
+      { kind: "normal", w: [0, 3], tacken: 1, dopplungen: 1 },
+      { kind: "solo", so: 3, won: false, tacken: 3 },
+      { kind: "normal", w: [1, 4], tacken: 2 },
+      { kind: "normal", w: [0, 2], tacken: 4, dopplungen: 2, zusatz: { karlchen: 1 } },
+      { kind: "normal", w: [2, 4], tacken: 1, bockHand: ["herzfehl"] },
+      { kind: "solo", so: 0, won: true, tacken: 3 },
+      { kind: "normal", w: [3, 4], tacken: 2, zusatz: { doppelkopf: 1 } },
+    ];
+    for (const o of plan) {
+      const rp = DK.replay(s);
+      const sit = rp.next.sitting || [];
+      const active = P.map((_, i) => i).filter((i) => !sit.includes(i));
+      const pick = (want, k) => { const r = want.filter((x) => active.includes(x)); for (const a of active) if (r.length < k && !r.includes(a)) r.push(a); return r; };
+      const base = { active, tacken: o.tacken, zusatz: o.zusatz || {}, zusatzFrei: 0, faktoren: [], dopplungen: o.dopplungen || 0, bockHand: o.bockHand || [] };
+      if (o.kind === "solo") s.games.push(Object.assign(base, { kind: "solo", soloist: pick([o.so], 1)[0], soloWon: o.won, pflicht: false }));
+      else s.games.push(Object.assign(base, { kind: "normal", winners: pick(o.w, 2) }));
+    }
+    DATA.sessions[s.id] = s;
+    save();
+    go("abend-" + s.id);
+  }
+
+  /* ---------- Ereignisse ---------- */
+  document.addEventListener("click", (e) => {
+    const el = e.target.closest("[data-act]");
+    if (!el) return;
+    const a = el.dataset.act;
+    const s = current();
+    if (a === "sheet-bg") { if (e.target === el) closeSheet(); return; }
+    if (a !== "del-session" && armed) armed = null;
+    const d = draft;
+    switch (a) {
+      case "demo": makeDemo(); break;
+      case "neu-add": addPlayer(el.dataset.name); render(); break;
+      case "neu-del": { const i = +el.dataset.i; neu.players.splice(i, 1); if (neu.startDealer === i) neu.startDealer = 0; else if (neu.startDealer > i) neu.startDealer--; render(); break; }
+      case "neu-up": { const i = +el.dataset.i; if (i > 0) { [neu.players[i - 1], neu.players[i]] = [neu.players[i], neu.players[i - 1]]; if (neu.startDealer === i) neu.startDealer = i - 1; else if (neu.startDealer === i - 1) neu.startDealer = i; } render(); break; }
+      case "neu-dealer": neu.startDealer = +el.dataset.i; render(); break;
+      case "neu-start": startAbend(); break;
+      case "tab": tab = el.dataset.tab; render(); break;
+      case "new-game": openSheet(null); break;
+      case "edit-game": openSheet(+el.dataset.i); break;
+      case "close-sheet": closeSheet(); break;
+      case "close": s.closed = true; s.updated = Date.now(); save({ snapshot: true }); tab = "abrechnung"; render(); toast("Abend beendet. Hier ist die Abrechnung."); break;
+      case "reopen": s.closed = false; save(); render(); break;
+      case "del-session":
+        if (armed === "del-session") {
+          const copy = s;
+          delete DATA.sessions[s.id];
+          save({ snapshot: true });
+          armed = null;
+          go("start");
+          toast("Abend gelöscht", { label: "Rückgängig", run: () => { DATA.sessions[copy.id] = copy; save(); render(); } });
+        } else { armed = "del-session"; render(); }
+        break;
+      case "bock-add": s.bockExtra.push({ afterGame: s.games.length - 1 }); save(); render(); toast("Bockrunde hinzugefügt"); break;
+      case "bock-undo": s.bockExtra.pop(); save(); render(); break;
+      case "share": { const rp = DK.replay(s); shareText(s.name, resultText(s, rp, names(s))); break; }
+      case "copy": { const rp = DK.replay(s); copyText(resultText(s, rp, names(s))); break; }
+      case "rules-from-default": s.settings = JSON.parse(JSON.stringify(DATA.defaults)); touchScope("abend"); render(); toast("Standardregeln übernommen"); break;
+      case "rules-to-default": DATA.defaults = JSON.parse(JSON.stringify(s.settings)); save(); toast("Als Standard gespeichert"); break;
+      case "list-add": {
+        const S = scopeSettings(el.dataset.scope), k = el.dataset.list;
+        const item = { id: DK.uid(), name: k === "faktoren" ? "Neuer Faktor" : k === "zusatz" ? "Neuer Begriff" : "Neuer Auslöser", on: true };
+        if (k === "faktoren") item.mult = 2;
+        if (k === "zusatz") item.tacken = 1;
+        S[k].push(item);
+        touchScope(el.dataset.scope);
+        render();
+        const inp = document.querySelector(`[data-list="${k}"][data-i="${S[k].length - 1}"][data-f="name"]`);
+        if (inp) { inp.focus(); inp.select(); }
+        break;
+      }
+      case "list-del": { const S = scopeSettings(el.dataset.scope); S[el.dataset.list].splice(+el.dataset.i, 1); touchScope(el.dataset.scope); render(); break; }
+      case "player-del": DATA.players = DATA.players.filter((p) => p.id !== el.dataset.id); save(); render(); break;
+      case "export": exportFile(); break;
+      case "restore": { const b = backups()[+el.dataset.i]; if (b) importJSON(b.data); break; }
+      // Eingabe-Blatt
+      case "d-kind": d.kind = el.dataset.v; renderSheet(); break;
+      case "d-solowon": d.soloWon = el.dataset.v === "1"; renderSheet(); break;
+      case "d-soloist": d.soloist = +el.dataset.i; renderSheet(); break;
+      case "d-winner": { const i = +el.dataset.i; if (d.winners.includes(i)) d.winners = d.winners.filter((x) => x !== i); else { d.winners.push(i); if (d.winners.length > 2) d.winners.shift(); } renderSheet(); break; }
+      case "d-active": {
+        const i = +el.dataset.i;
+        if (d.active.includes(i)) { d.active = d.active.filter((x) => x !== i); d.winners = d.winners.filter((x) => x !== i); if (d.soloist === i) d.soloist = null; }
+        else if (d.active.length < 4) d.active = d.active.concat(i).sort((x, y) => x - y);
+        else toast("Es spielen immer genau 4");
+        renderSheet();
+        break;
+      }
+      case "d-tstep": { const v = Math.max(0, (Math.round(Number(d.tacken)) || 0) + +el.dataset.v); d.tacken = String(v); renderSheet(); break; }
+      case "d-tset": d.tacken = el.dataset.v; renderSheet(); break;
+      case "d-zus": { const id = el.dataset.id; d.zusatz[id] = Math.min(9, (d.zusatz[id] || 0) + 1); renderSheet(); break; }
+      case "d-zus-reset": d.zusatz = {}; renderSheet(); break;
+      case "d-free": d.zusatzFrei = Math.max(-20, Math.min(20, (d.zusatzFrei || 0) + +el.dataset.v)); renderSheet(); break;
+      case "d-dopp": { const max = DK.dopplungsStufen(DK.normalizeSettings(s.settings)).length; d.dopplungen = Math.max(0, Math.min(max, (d.dopplungen || 0) + +el.dataset.v)); renderSheet(); break; }
+      case "d-fak": { const id = el.dataset.id; d.faktoren = d.faktoren.includes(id) ? d.faktoren.filter((x) => x !== id) : d.faktoren.concat(id); renderSheet(); break; }
+      case "d-bock": { const id = el.dataset.id; d.bockHand = d.bockHand.includes(id) ? d.bockHand.filter((x) => x !== id) : d.bockHand.concat(id); renderSheet(); break; }
+      case "save-game": saveGame(); break;
+      case "del-game": deleteGame(s, d.editIndex); break;
+    }
+  });
+
+  document.addEventListener("input", (e) => {
+    const el = e.target;
+    if (el.dataset.neu) { neu[el.dataset.neu] = el.value; return; }
+    if (el.dataset.d === "tacken") { draft.tacken = el.value.replace(/[^0-9]/g, "").slice(0, 4); if (el.value !== draft.tacken) el.value = draft.tacken; updatePreview(); document.querySelectorAll('[data-act="d-tset"]').forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.v === draft.tacken))); }
+  });
+
+  document.addEventListener("change", (e) => {
+    const el = e.target;
+    if (el.id === "imp-file" && el.files && el.files[0]) {
+      const fr = new FileReader();
+      fr.onload = () => importJSON(String(fr.result));
+      fr.readAsText(el.files[0]);
+      el.value = "";
+      return;
+    }
+    if (el.dataset.d === "pflicht") { draft.pflicht = el.checked; updatePreview(); return; }
+    if (el.dataset.player) {
+      const p = DATA.players.find((x) => x.id === el.dataset.player);
+      const v = el.value.trim().replace(/\s+/g, " ").slice(0, 24);
+      if (!p) return;
+      if (!v || DATA.players.some((x) => x.id !== p.id && x.name.toLowerCase() === v.toLowerCase())) { el.value = p.name; toast(v ? "Diesen Namen gibt es schon" : "Der Name darf nicht leer sein"); return; }
+      p.name = v;
+      save();
+      toast("Umbenannt");
+      return;
+    }
+    if (el.dataset.list) {
+      const S = scopeSettings(el.dataset.scope);
+      const it = S && S[el.dataset.list][+el.dataset.i];
+      if (!it) return;
+      const f = el.dataset.f;
+      if (f === "on") it.on = el.checked;
+      else if (f === "name") it.name = el.value.trim().slice(0, 40) || it.name;
+      else {
+        const n = Number(el.value.replace("×", "").replace(",", ".").trim());
+        if (isFinite(n) && n > 0 && n <= 100) it[f] = n;
+        else if (f === "tacken" && isFinite(n) && n < 0 && n >= -100) it[f] = n;
+        else toast("Bitte eine Zahl eintragen");
+      }
+      touchScope(el.dataset.scope);
+      render();
+      return;
+    }
+    if (el.dataset.set && el.dataset.scope) {
+      const S = scopeSettings(el.dataset.scope);
+      if (!S) return;
+      const key = el.dataset.set;
+      let v;
+      if (el.type === "checkbox") v = el.checked;
+      else if (el.dataset.num) { v = Number(el.value.replace(",", ".")); if (!isFinite(v) || v < 0) { toast("Bitte eine Zahl eintragen"); render(); return; } }
+      else v = el.value;
+      if (key.includes(".")) { const [a, b] = key.split("."); S[a][b] = v; } else S[key] = v;
+      Object.assign(S, DK.normalizeSettings(S));
+      touchScope(el.dataset.scope);
+      if (key !== "notiz") render();
+    }
+  });
+
+  document.addEventListener("submit", (e) => {
+    e.preventDefault();
+    if (e.target.dataset.form === "addplayer") {
+      addPlayer($("#neu-new").value);
+      render();
+      setTimeout(() => { const i = $("#neu-new"); if (i) i.focus(); }, 0);
+    }
+  });
+  document.addEventListener("keydown", (e) => { if (e.key === "Escape" && draft) closeSheet(); });
+
+  // Android-Zurück-Taste: erst das Eingabe-Blatt schließen
+  const appPlugin = plugin("App");
+  if (isNative && appPlugin && appPlugin.addListener) {
+    appPlugin.addListener("backButton", () => {
+      if (draft) closeSheet();
+      else if (route !== "start") history.back();
+      else appPlugin.exitApp();
+    });
+  }
+
+  /* ---------- Offline (nur Browser) ---------- */
+  if (!isNative && "serviceWorker" in navigator && location.protocol === "https:") {
+    window.addEventListener("load", () => navigator.serviceWorker.register("sw.js").catch(() => {}));
+  }
+
+  load();
+  parseHash();
+  render();
+})();
