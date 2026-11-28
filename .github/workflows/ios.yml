@@ -1,0 +1,40 @@
+name: iOS-Projekt prüfen
+# Baut das iOS-Projekt ohne Signatur mit dem neuesten Xcode auf dem Mac-Runner.
+# So fällt vor der Einreichung im App Store auf, wenn etwas nicht kompiliert.
+on:
+  push:
+    branches: [main]
+    paths: ["ios/**", "www/**", "package.json", "package-lock.json", "capacitor.config.json", "scripts/**", ".github/workflows/ios.yml"]
+  pull_request:
+    paths: ["ios/**", "package.json", "package-lock.json", "capacitor.config.json", "scripts/**", ".github/workflows/ios.yml"]
+  workflow_dispatch:
+jobs:
+  ios:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Neuestes Xcode wählen
+        run: |
+          XC=$(ls -d /Applications/Xcode_*.app | grep -v -i beta | sort -V | tail -1)
+          sudo xcode-select -s "$XC"
+          xcodebuild -version
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm test
+      - name: Version und Web-Dateien ins iOS-Projekt
+        run: |
+          node scripts/app-version.js
+          npx cap sync ios
+      - name: Datenschutz-Manifest und Kamera-Hinweis vorhanden
+        run: |
+          plutil -lint ios/App/App/PrivacyInfo.xcprivacy ios/App/App/Info.plist
+          /usr/libexec/PlistBuddy -c "Print :NSCameraUsageDescription" ios/App/App/Info.plist
+      - name: iOS-App bauen (Simulator, ohne Signatur)
+        shell: bash
+        run: |
+          xcodebuild -project ios/App/App.xcodeproj -scheme App -configuration Release \
+            -sdk iphonesimulator -destination "generic/platform=iOS Simulator" \
+            CODE_SIGNING_ALLOWED=NO build | tail -40
