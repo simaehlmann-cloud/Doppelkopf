@@ -2,7 +2,7 @@
 (function () {
   "use strict";
   const DK = window.DK;
-  const APP_VERSION = "2.11.0";
+  const APP_VERSION = "2.12.0";
   const LS_KEY = "kreuzdame.v2";
   const BK_KEY = "kreuzdame.sicherungen";
   const TRASH_DAYS = 30;
@@ -34,6 +34,7 @@
     out.trash = Array.isArray(out.trash) ? out.trash.filter((t) => t && t.ts > limit && (t.type === "game" || t.type === "session")) : [];
     out.lastExport = Number(out.lastExport) || 0;
     out.view = { block: out.view && out.view.block === "einzel" ? "einzel" : "laufend" };
+    out.migr = Array.isArray(out.migr) ? out.migr.filter((x) => typeof x === "string") : [];
     for (const s of Object.values(out.sessions)) {
       s.settings = DK.normalizeSettings(s.settings);
       s.games = Array.isArray(s.games) ? s.games : [];
@@ -108,10 +109,49 @@
   function load() {
     try {
       const raw = localStorage.getItem(LS_KEY);
-      if (raw) DATA = normalize(JSON.parse(raw));
+      if (raw) {
+        DATA = normalize(JSON.parse(raw));
+        migrateKontraAlten(raw);
+      } else DATA.migr = ["kontraAlten"];
     } catch (e) {
       DATA = emptyData();
       toast("Gespeicherte Daten konnten nicht gelesen werden. Unter Einstellungen → Sicherung findest du ältere Stände.");
+    }
+  }
+  /**
+   * Version 2.12: Kontra tippt „Gegen die Alten“ nicht mehr automatisch an.
+   * Einmalig: Schalter überall aus und bei gespeicherten Kontra-Spielen „Gegen die Alten“ entfernen.
+   * Vorher wird der alte Stand im Gerät gesichert; „Rückgängig“ holt die Spiele zurück.
+   */
+  function migrateKontraAlten(raw) {
+    if (DATA.migr.includes("kontraAlten")) return;
+    try { localStorage.setItem(LS_KEY + ".vor-2.12", raw); } catch (e) { /* Speicher knapp: Snapshots bleiben */ }
+    const off = () => {
+      DATA.defaults.kontraAlten = false;
+      for (const s of Object.values(DATA.sessions)) s.settings.kontraAlten = false;
+    };
+    let n = 0;
+    for (const s of Object.values(DATA.sessions)) {
+      for (const g of s.games) {
+        if (g && g.partei === "kontra" && g.zusatz && g.zusatz.alten > 0) { delete g.zusatz.alten; n++; }
+      }
+    }
+    off();
+    DATA.migr.push("kontraAlten");
+    save({ snapshot: true });
+    if (n) {
+      setTimeout(() => toast(`${n} Kontra-${n === 1 ? "Spiel" : "Spiele"} ohne „Gegen die Alten“ neu gerechnet.`, {
+        label: "Rückgängig",
+        ms: 15000,
+        run: () => {
+          DATA = normalize(JSON.parse(raw));
+          off();
+          DATA.migr.push("kontraAlten");
+          save({ snapshot: true });
+          render();
+          toast("Spiele wiederhergestellt. Kontra tippt künftig trotzdem nichts automatisch an.");
+        },
+      }), 300);
     }
   }
   let lastSnapshot = 0;
@@ -215,7 +255,7 @@
     el.innerHTML = `<span>${esc(text)}</span>${action ? `<button type="button">${esc(action.label)}</button>` : ""}`;
     if (action) el.querySelector("button").onclick = () => { el.remove(); action.run(); };
     clearTimeout(toastTimer);
-    toastTimer = setTimeout(() => el.remove(), action ? 6000 : 2600);
+    toastTimer = setTimeout(() => el.remove(), action ? action.ms || 6000 : 2600);
   }
 
   /* ---------- Routing ---------- */
@@ -834,7 +874,7 @@
       ${sw(scope, "inErlaubt", S.inErlaubt, "„In“ erlaubt (nochmal ×2, danach ist Schluss)")}
       ${sel(scope, "schwarzWertung", S.schwarzWertung, "Schwarz (Verlierer ohne Stich) zählt", "Beim Eintragen gibt es dafür den Knopf „Schwarz“.")}
       ${sw(scope, "schwarzBock", S.schwarzBock, "Schwarz löst eine Bockrunde aus")}
-      ${sw(scope, "kontraAlten", S.kontraAlten, "Kontra gewinnt: „Gegen die Alten“ mitzählen", "Beim Eintragen wird es automatisch angetippt, wenn du „Kontra“ wählst. Abwählen geht jederzeit.")}
+      ${sw(scope, "kontraAlten", S.kontraAlten, "Kontra gewinnt: „Gegen die Alten“ mitzählen", "Wenn an: Beim Eintragen wird es automatisch angetippt, sobald du „Kontra“ wählst. Von Hand antippen geht immer.")}
     </section>
     <section class="sgroup"><header><h3>Eigene Faktoren</h3><p class="small muted">Für weitere Hausregeln, die den Spielwert vervielfachen. Werden beim Eintragen angetippt.</p></header>
       ${listEditor(scope, "faktoren", S.faktoren, "mult", "Faktor", "Faktor hinzufügen")}
