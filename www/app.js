@@ -422,7 +422,7 @@
           const e = m[s.playerIds[p]];
           if (!e) continue;
           e.games++;
-          const won = g.kind === "solo" ? (p === g.soloist ? g.soloWon : !g.soloWon) : (g.winners || []).includes(p);
+          const won = g.kind === "direkt" ? (r.scores[p] || 0) > 0 : g.kind === "solo" ? (p === g.soloist ? g.soloWon : !g.soloWon) : (g.winners || []).includes(p);
           if (won) e.won++;
           if (g.kind === "solo" && p === g.soloist) { e.solos++; if (g.soloWon) e.solosWon++; }
         }
@@ -598,7 +598,7 @@
     } else {
       const gi = s.games.length - 1, g = s.games[gi], r = rp.results[gi];
       h += `<section><div class="sec-head"><h3>Letztes Spiel</h3><button class="linkbtn" data-act="edit-game" data-i="${gi}">Ändern</button></div>
-        <div class="panel" style="display:flex;flex-direction:column;gap:6px"><div><b>${esc(gameTitle(g, nm))}</b> · <span class="num">${fmtN(r.base)} Tacken${r.mult !== 1 ? " × " + fmtN(r.mult) : ""}</span></div>
+        <div class="panel" style="display:flex;flex-direction:column;gap:6px"><div><b>${esc(gameTitle(g, nm))}</b>${g.kind === "direkt" ? "" : ` · <span class="num">${fmtN(r.base)} Tacken${r.mult !== 1 ? " × " + fmtN(r.mult) : ""}</span>`}</div>
         <div class="small muted">${(g.active || []).map((p) => `${esc(nm[p])} <span class="num ${cls(r.scores[p])}">${sgn(r.scores[p] || 0)}</span>`).join(" · ")}</div>
         ${r.triggers.length ? `<div class="small" style="color:var(--gold);font-weight:700">Bockrunde: ${esc(r.triggers.join(", "))}</div>` : ""}</div></section>`;
     }
@@ -629,6 +629,7 @@
   }
 
   function gameTitle(g, nm) {
+    if (g.kind === "direkt") return `Direkt eingetragen${g.unit === "euro" ? " (in Euro)" : ""}`;
     if (g.kind === "solo") return `Solo ${nm[g.soloist] || "?"} ${g.soloWon ? "gewonnen" : "verloren"}${g.pflicht ? " (Pflicht)" : ""}`;
     return "Gewinner: " + (g.winners || []).map((p) => nm[p]).join(" & ");
   }
@@ -644,7 +645,7 @@
     }
     rp.results.forEach((r, i) => {
       const g = s.games[i];
-      h += `<tr data-act="edit-game" data-i="${i}" class="${r.roundEnd ? "roundend" : ""}"><td class="num muted">${i + 1}</td><td><div>${g.kind === "solo" ? "Solo" : "Normal"} <span class="num">${fmtN(r.base)}</span>${r.mult !== 1 ? ` <span class="mult">×${fmtN(r.mult)}</span>` : ""}</div><div class="gtype">${r.triggers.length ? "löst Bock aus" : g.kind === "solo" ? (g.soloWon ? "gewonnen" : "verloren") : ""}</div></td>` +
+      h += `<tr data-act="edit-game" data-i="${i}" class="${r.roundEnd ? "roundend" : ""}"><td class="num muted">${i + 1}</td><td><div>${g.kind === "direkt" ? "Direkt" : `${g.kind === "solo" ? "Solo" : "Normal"} <span class="num">${fmtN(r.base)}</span>`}${r.mult !== 1 ? ` <span class="mult">×${fmtN(r.mult)}</span>` : ""}</div><div class="gtype">${r.triggers.length ? "löst Bock aus" : g.kind === "solo" ? (g.soloWon ? "gewonnen" : "verloren") : ""}</div></td>` +
         nm.map((_, pi) => {
           const v = r.scores[pi];
           if (!lauf) return v === undefined ? `<td class="v tie">·</td>` : `<td class="v ${cls(v)}">${sgn(v)}</td>`;
@@ -666,13 +667,13 @@
   }
 
   function tabAbrechnung(s, rp, nm) {
-    const acols = sessionColors(s);
+    const acols = sessionColors(s), capN = DK.capped(rp);
     const S = rp.S, bal = DK.money(rp);
     const stat = nm.map(() => ({ g: 0, w: 0, so: 0, sw: 0 }));
-    s.games.forEach((g) => {
+    s.games.forEach((g, gi) => {
       for (const p of g.active || []) {
         stat[p].g++;
-        const won = g.kind === "solo" ? (p === g.soloist ? g.soloWon : !g.soloWon) : (g.winners || []).includes(p);
+        const won = g.kind === "direkt" ? (rp.results[gi].scores[p] || 0) > 0 : g.kind === "solo" ? (p === g.soloist ? g.soloWon : !g.soloWon) : (g.winners || []).includes(p);
         if (won) stat[p].w++;
         if (g.kind === "solo" && p === g.soloist) { stat[p].so++; if (g.soloWon) stat[p].sw++; }
       }
@@ -685,7 +686,7 @@
     if (S.tackenCent) {
       const tr = DK.transfers(bal);
       h += `<section><h3>Wer zahlt wem?</h3>${tr.length ? `<div class="transfers">${tr.map(([a, b, x]) => `<div class="tr"><b class="pn" style="${pc(acols[a])}">${esc(nm[a])}</b><span class="muted">zahlt an</span><b class="pn" style="${pc(acols[b])}">${esc(nm[b])}</b><span class="amt">${euro(x)}</span></div>`).join("")}</div>` : `<p class="muted">Alle stehen auf null. Niemand muss zahlen.</p>`}
-        <p class="small muted">${fmtN(S.tackenCent)} Cent pro Tacken.</p></section>`;
+        <p class="small muted">${fmtN(S.tackenCent)} Cent pro Tacken.${S.limitEuro ? ` Höchstbetrag ${euro(S.limitEuro * 100)} pro Abend.` : ""}</p>${capN.length ? `<p class="small" style="color:var(--gold);font-weight:600">Limit erreicht: ${capN.map((i) => esc(nm[i])).join(", ")} ${capN.length === 1 ? "zahlt" : "zahlen"} nur ${euro(S.limitEuro * 100)}. Die Gewinne sind anteilig gekürzt.</p>` : ""}</section>`;
     }
     if (s.closed && !s.demo && (DATA.lastExport || 0) < (s.updated || 0)) {
       h += `<div class="banner"><span><b>Abend beendet.</b> Jetzt eine Sicherung speichern? Ein Tipp, dann z. B. per WhatsApp an dich selbst schicken.</span><button class="btn small" data-act="export">Sicherung speichern</button></div>`;
@@ -776,6 +777,7 @@
     </section>
     <section class="sgroup"><header><h3>Tacken und Geld</h3></header>
       ${numf(scope, "tackenCent", S.tackenCent, "Cent pro Tacken", "0 schaltet die Umrechnung in Euro aus.")}
+      ${numf(scope, "limitEuro", S.limitEuro, "Höchstbetrag pro Abend (€)", "Niemand zahlt mehr. Die Gewinner bekommen dann anteilig weniger. 0 = kein Limit.")}
       ${sel(scope, "schreibweise", S.schreibweise, "Wie wird geschrieben?")}
       ${sel(scope, "soloModus", S.soloModus, "Wert eines Solos")}
       ${sw(scope, "aussetzerImSolo", S.aussetzerImSolo, "Aussetzer zahlt beim Solo mit", "Er zählt dann als weiterer Gegenspieler, der Solist bekommt bzw. zahlt das Vierfache.")}
@@ -857,7 +859,9 @@
   function newDraft(s, editIndex) {
     if (editIndex != null) {
       const g = JSON.parse(JSON.stringify(s.games[editIndex]));
-      return Object.assign({ zusatz: {}, zusatzFrei: 0, faktoren: [], bockHand: [], dopplungen: 0 }, g, { editIndex, tacken: String(g.tacken) });
+      const dvals = {};
+      if (g.kind === "direkt") for (const [p, v] of Object.entries(g.direkt || {})) dvals[p] = String(v).replace(".", ",");
+      return Object.assign({ zusatz: {}, zusatzFrei: 0, faktoren: [], bockHand: [], dopplungen: 0, winners: [], soloWon: null, soloist: null, tacken: "" }, g, { editIndex, tacken: g.tacken == null ? "" : String(g.tacken), dvals, dunit: g.unit || "tacken" });
     }
     const rp = DK.replay(s), n = s.players.length;
     let active;
@@ -866,7 +870,7 @@
       const prev = s.games[s.games.length - 1];
       active = prev && n > 4 ? prev.active.slice() : s.players.map((_, i) => i).filter((i) => n === 4 || i !== rp.next.dealer).slice(0, 4);
     }
-    return { kind: "normal", soloWon: null, soloist: null, winners: [], active, tacken: "", zusatz: {}, zusatzFrei: 0, faktoren: [], dopplungen: 0, bockHand: [], pflicht: false, editIndex: null };
+    return { kind: "normal", soloWon: null, soloist: null, winners: [], active, tacken: "", zusatz: {}, zusatzFrei: 0, faktoren: [], dopplungen: 0, bockHand: [], pflicht: false, editIndex: null, dvals: {}, dunit: "tacken" };
   }
   function openSheet(editIndex) {
     const s = current();
@@ -886,6 +890,12 @@
   function draftGame() {
     const g = JSON.parse(JSON.stringify(draft));
     delete g.editIndex;
+    if (g.kind === "direkt") {
+      const direkt = {};
+      for (const p of g.active) { const v = parseNum(g.dvals[p]); if (v) direkt[p] = v; }
+      return { kind: "direkt", active: g.active, direkt, unit: g.dunit === "euro" ? "euro" : "tacken" };
+    }
+    delete g.dvals; delete g.dunit;
     g.tacken = String(g.tacken).trim() === "" ? "" : Math.round(Number(String(g.tacken).replace(",", ".")) || 0);
     if (g.kind === "solo") { delete g.winners; } else { delete g.soloist; delete g.soloWon; g.pflicht = false; }
     for (const k of Object.keys(g.zusatz)) if (!g.zusatz[k]) delete g.zusatz[k];
@@ -901,21 +911,31 @@
     const s = current();
     if (!draft || !s) { root.innerHTML = ""; return; }
     const S = DK.normalizeSettings(s.settings), nm = names(s), n = nm.length, d = draft, dcols = sessionColors(s);
-    const solo = d.kind === "solo";
+    const solo = d.kind === "solo", direkt = d.kind === "direkt";
     const level = draftLevel(s);
     let h = `<div class="sheet" data-act="sheet-bg"><div class="inner" role="dialog" aria-modal="true" aria-labelledby="sh-t"><div class="wrap">
       <header><h2 id="sh-t">${d.editIndex != null ? `Spiel ${d.editIndex + 1} ändern` : `Spiel ${s.games.length + 1} eintragen`}</h2><button class="iconbtn" data-act="close-sheet" aria-label="Schließen">✕</button></header>
-      <div class="seg big" role="group" aria-label="Spielart"><button data-act="d-kind" data-v="normal" aria-pressed="${!solo}">Normalspiel</button><button data-act="d-kind" data-v="solo" aria-pressed="${solo}">Solo</button></div>`;
+      <div class="seg big" role="group" aria-label="Spielart"><button data-act="d-kind" data-v="normal" aria-pressed="${!solo && !direkt}">Normalspiel</button><button data-act="d-kind" data-v="solo" aria-pressed="${solo}">Solo</button><button data-act="d-kind" data-v="direkt" aria-pressed="${direkt}">Direkt</button></div>`;
     if (n > 4) {
       h += `<details ${S.aussetzen === "manuell" || d.active.length !== 4 ? "open" : ""}><summary>Am Tisch: ${d.active.map((i) => esc(nm[i])).join(", ")}</summary><div class="chips" style="margin-top:10px">${nm.map((p, i) => `<button class="chip pchip" style="${pc(dcols[i])}" data-act="d-active" data-i="${i}" aria-pressed="${d.active.includes(i)}">${esc(p)}</button>`).join("")}</div></details>`;
     }
-    if (solo) {
+    if (direkt) {
+      const unit = d.dunit === "euro" && S.tackenCent ? "euro" : "tacken";
+      h += `<section><span class="label">Beträge direkt eintragen</span>
+        ${S.tackenCent ? `<div class="seg" role="group" aria-label="Einheit"><button data-act="dv-unit" data-v="tacken" aria-pressed="${unit === "tacken"}">in Tacken</button><button data-act="dv-unit" data-v="euro" aria-pressed="${unit === "euro"}">in Euro</button></div>` : ""}
+        <div class="listed">${d.active.map((i) => `<div class="lrow" style="grid-template-columns:minmax(0,1fr) 110px auto"><label for="dv-${i}" class="pn" style="${pc(dcols[i])};justify-self:start">${esc(nm[i])}</label>
+          <input class="input numin" id="dv-${i}" data-dv="${i}" inputmode="decimal" autocomplete="off" placeholder="0" value="${esc(d.dvals[i] ?? "")}">
+          <button class="iconbtn" data-act="dv-sign" data-i="${i}" aria-label="Vorzeichen von ${esc(nm[i])} umdrehen">±</button></div>`).join("")}</div>
+        <p class="small muted" id="dv-sum"></p>
+        <p class="small muted">Was du hier einträgst, gilt genau so. Bock, Verdoppeln und Faktoren werden nicht angerechnet.</p></section>`;
+    } else if (solo) {
       h += `<section><span class="label">Ergebnis</span><div class="seg" role="group" aria-label="Solo gewonnen oder verloren"><button data-act="d-solowon" data-v="1" aria-pressed="${d.soloWon === true}">Gewonnen</button><button data-act="d-solowon" data-v="0" aria-pressed="${d.soloWon === false}">Verloren</button></div></section>
         <section><span class="label">Wer hat das Solo gespielt?</span><div class="chips">${d.active.map((i) => `<button class="chip win pchip" style="${pc(dcols[i])}" data-act="d-soloist" data-i="${i}" aria-pressed="${d.soloist === i}">${esc(nm[i])}</button>`).join("")}</div>
         ${S.pflichtsolo ? `<label class="row" style="justify-content:space-between"><span>Pflichtsolo${S.pflichtGeberBleibt ? " (Geber gibt danach noch einmal)" : ""}</span><span class="switch"><input type="checkbox" data-d="pflicht" ${d.pflicht ? "checked" : ""}><span></span></span></label>` : ""}</section>`;
     } else {
       h += `<section><span class="label">Wer hat gewonnen?</span><div class="chips">${d.active.map((i) => `<button class="chip win pchip" style="${pc(dcols[i])}" data-act="d-winner" data-i="${i}" aria-pressed="${d.winners.includes(i)}">${esc(nm[i])}</button>`).join("")}</div></section>`;
     }
+    if (!direkt) {
     h += `<section><label class="label" for="d-tacken">Tacken</label><div class="stepper"><button data-act="d-tstep" data-v="-1" aria-label="Ein Tacken weniger">−</button><input class="input" id="d-tacken" data-d="tacken" type="text" inputmode="numeric" value="${esc(d.tacken)}" placeholder="0" autocomplete="off"><button data-act="d-tstep" data-v="1" aria-label="Ein Tacken mehr">+</button></div>
       <div class="chips">${[1, 2, 3, 4, 5, 6, 8].map((v) => `<button class="chip" data-act="d-tset" data-v="${v}" aria-pressed="${String(d.tacken) === String(v)}">${v}</button>`).join("")}</div></section>`;
     const stufen = DK.dopplungsStufen(S), dop = Math.min(d.dopplungen || 0, stufen.length);
@@ -937,6 +957,7 @@
       const own = S.bockEigene.filter((b) => b.on);
       h += `<section><span class="label">Löst dieses Spiel eine Bockrunde aus?</span><div class="chips">${own.map((b) => `<button class="chip" data-act="d-bock" data-id="${esc(b.id)}" aria-pressed="${d.bockHand.includes(b.id)}">${esc(b.name)}</button>`).join("")}<button class="chip" data-act="d-bock" data-id="hand" aria-pressed="${d.bockHand.includes("hand")}">Ja, von Hand</button></div>
         <p class="small muted" id="d-auto"></p></section>`;
+    }
     }
     h += `<div class="footer"><div class="preview" id="d-prev"></div><div class="row">${d.editIndex != null ? `<button class="btn danger" data-act="del-game">Löschen</button>` : ""}<button class="btn" data-act="close-sheet">Abbrechen</button><button class="btn primary" style="flex:1" data-act="save-game" id="d-save">Speichern</button></div></div>
       </div></div></div>`;
@@ -964,8 +985,17 @@
       const t = S.bock ? DK.bockTriggers(Object.assign({}, g, { bockHand: [] }), S, r) : [];
       auto.textContent = t.length ? "Automatisch erkannt: " + t.join(", ") : "";
     }
+    if (g.kind === "direkt") {
+      const sum = Math.round(g.active.reduce((a, p) => a + (r.scores[p] || 0), 0) * 100) / 100;
+      const se = $("#dv-sum");
+      if (se) se.textContent = sum === 0 ? "Summe 0: passt." : `Achtung: Summe ${sgn(sum)} Tacken, sollte 0 sein. Speichern geht trotzdem.`;
+    }
     if (probs.length) { el.innerHTML = `<div class="err">${esc(probs[0])}</div>`; return; }
     const cent = S.tackenCent;
+    if (g.kind === "direkt") {
+      el.innerHTML = `<div class="small">${g.active.map((p) => `${esc(nm[p])} <b class="num ${cls(r.scores[p] || 0)}">${sgn(r.scores[p] || 0)}</b>${cent ? ` <span class="muted num">(${euro((r.scores[p] || 0) * cent)})</span>` : ""}`).join(" · ")}</div>`;
+      return;
+    }
     const parts = r.parts.map((p) => `${p.label} ×${fmtN(p.mult)}`).join(" · ");
     el.innerHTML = `<div class="big"><b>${fmtN(r.base)} Tacken${r.mult !== 1 ? ` × ${fmtN(r.mult)} = ${fmtN(r.value)}` : ""}</b>${cent ? `<span class="num small muted">${euro(Math.abs(r.value) * cent)} ${g.kind === "solo" ? "je Gegenspieler" : "je Spieler"}</span>` : ""}</div>
       ${parts ? `<div class="small muted">${esc(parts)}</div>` : ""}
@@ -1121,6 +1151,8 @@
       case "restore": { const b = backups()[+el.dataset.i]; if (b) importJSON(b.data); break; }
       // Eingabe-Blatt
       case "d-kind": d.kind = el.dataset.v; renderSheet(); break;
+      case "dv-unit": d.dunit = el.dataset.v; renderSheet(); break;
+      case "dv-sign": { const i = +el.dataset.i; d.dvals[i] = flipSign(d.dvals[i]); renderSheet(); break; }
       case "d-solowon": d.soloWon = el.dataset.v === "1"; renderSheet(); break;
       case "d-soloist": d.soloist = +el.dataset.i; renderSheet(); break;
       case "d-winner": { const i = +el.dataset.i; if (d.winners.includes(i)) d.winners = d.winners.filter((x) => x !== i); else { d.winners.push(i); if (d.winners.length > 2) d.winners.shift(); } renderSheet(); break; }
@@ -1157,6 +1189,7 @@
       if (sumEl && vals) sumEl.textContent = startSumText(unit, vals, n);
       return;
     }
+    if (el.dataset.dv != null && draft) { draft.dvals[+el.dataset.dv] = el.value; updatePreview(); return; }
     if (el.dataset.d === "tacken") { draft.tacken = el.value.replace(/[^0-9]/g, "").slice(0, 4); if (el.value !== draft.tacken) el.value = draft.tacken; updatePreview(); document.querySelectorAll('[data-act="d-tset"]').forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.v === draft.tacken))); }
   });
 

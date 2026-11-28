@@ -20,6 +20,8 @@ Spiele eintragen, Bock mitzählen, am Ende sauber abrechnen. Läuft im Browser, 
 - **Bockrunde streichen:** offene Bockrunden lassen sich von Hand wegnehmen (und zurückholen).
 - **Spielerfarben:** jede Person hat eine feste, dezente Farbe (Kacheln im Stand, Eingabe, Spielblock, Abrechnung). Änderbar unter Einstellungen → Spieler.
 - **Laufender Stand im Spielblock** (wie auf der Papierliste) oder Einzelwerte, umschaltbar. Der Übertrag lässt sich im Stand und im Spielblock ausblenden; die Abrechnung rechnet ihn immer mit.
+- **Direkt eintragen:** dritte Spielart, Beträge pro Spieler in Tacken oder Euro, ohne Bock und Verdoppeln.
+- **Höchstbetrag pro Abend** (z. B. 5 €): niemand zahlt mehr, Gewinne werden anteilig gekürzt.
 - **Korrekturen:** jedes Spiel ändern oder löschen, mit „Rückgängig“. Alles wird sofort neu gerechnet.
 - **Pflichtsolo**, geplante Rundenzahl mit Ansage der letzten Runde, ewige Tabelle und Statistik.
 - Bildschirm bleibt an, solange ein Abend läuft. Funktioniert offline. Automatische Sicherungen und Sicherungsdatei.

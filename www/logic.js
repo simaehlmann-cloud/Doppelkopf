@@ -30,6 +30,7 @@
       pflichtGeberBleibt: true,
       // Wertung
       tackenCent: 10,
+      limitEuro: 0, // Höchstbetrag, den jemand an einem Abend zahlt (0 = kein Limit)
       soloModus: "standard", // standard (×3) | doppelt (Spielwert ×2, dann ×3)
       schreibweise: "nullsumme", // nullsumme | nurGewinner
       aussetzerImSolo: false, // Aussetzer zählt im Solo als Gegenspieler
@@ -70,6 +71,7 @@
     // Version 2.0 hatte "Re angesagt ×2" und "Kontra angesagt ×2" als Faktoren; das macht jetzt der ×2-Knopf.
     out.faktoren = out.faktoren.filter((f) => !(f && (f.id === "re" || f.id === "kontra")));
     out.tackenCent = num(out.tackenCent, 0, 1000, d.tackenCent);
+    out.limitEuro = num(out.limitEuro, 0, 100000, 0);
     out.bockMult = num(out.bockMult, 1, 10, 2);
     out.bockMax = Math.round(num(out.bockMax, 1, 4, 2));
     out.geplanteRunden = Math.round(num(out.geplanteRunden, 0, 99, 0));
@@ -126,7 +128,23 @@
    * sitting: Indizes der Aussetzer dieses Spiels.
    * level: Bock-Stufe (0 = kein Bock).
    */
+  /** Direkt eingetragene Werte (Tacken oder Euro) in Tacken je Spieler. */
+  function direktScores(g, S) {
+    const scores = {};
+    const cent = Number(S.tackenCent) || 0;
+    const f = g.unit === "euro" && cent ? 100 / cent : 1;
+    for (const p of g.active || []) {
+      const v = Number((g.direkt || {})[p]) || 0;
+      scores[p] = Math.round(v * f * 100) / 100;
+    }
+    return scores;
+  }
+
   function evalGame(g, S, level, sitting) {
+    if (g.kind === "direkt") {
+      // Direkt eingetragen: gilt genau so, ohne Bock, Verdoppeln oder Faktoren
+      return { base: 0, mult: 1, value: 0, parts: [], scores: direktScores(g, S), solo: false, direkt: true };
+    }
     const base = baseTacken(g, S);
     const parts = [];
     let mult = 1;
@@ -184,6 +202,7 @@
   /** Welche Bock-Auslöser hat dieses Spiel? Liefert Namen. */
   function bockTriggers(g, S, r) {
     const t = [];
+    if (g.kind === "direkt") return t;
     const a = S.bockAuto || {};
     if (a.soloVerloren && g.kind === "solo" && !g.soloWon) t.push(AUTO_TRIGGERS.soloVerloren);
     if (a.gegenansage && dopplungen(g, S) > 0) t.push(AUTO_TRIGGERS.gegenansage);
@@ -334,7 +353,34 @@
   }
   /** Geld eines durchgerechneten Abends (inklusive Übertrag). */
   function money(rp) {
-    return balances(rp.totals, rp.S, rp.start.cents);
+    return capBalances(balances(rp.totals, rp.S, rp.start.cents), rp.S);
+  }
+
+  /**
+   * Höchstbetrag pro Abend: niemand zahlt mehr als das Limit.
+   * Was dadurch fehlt, wird bei den Gewinnern im Verhältnis ihrer Gewinne abgezogen.
+   */
+  function capBalances(bal, S) {
+    const L = Math.round((Number(S.limitEuro) || 0) * 100);
+    const out = bal.map((v) => Math.round(v));
+    if (!L) return out;
+    let cut = 0;
+    for (let i = 0; i < out.length; i++) if (out[i] < -L) { cut += -L - out[i]; out[i] = -L; }
+    if (!cut) return out;
+    const W = out.reduce((a, v) => a + (v > 0 ? v : 0), 0);
+    if (W <= 0) return out;
+    const target = out.reduce((a, v) => a + v, 0) - cut;
+    const res = out.map((v) => (v > 0 ? Math.round(v - (cut * v) / W) : v));
+    // Rundungscent beim größten Gewinner ausgleichen, damit die Summe stimmt
+    const diff = target - res.reduce((a, v) => a + v, 0);
+    if (diff) { let k = 0; res.forEach((v, i) => { if (v > res[k]) k = i; }); res[k] += diff; }
+    return res;
+  }
+  /** Wer hat das Limit erreicht? */
+  function capped(rp) {
+    const L = Math.round((Number(rp.S.limitEuro) || 0) * 100);
+    if (!L) return [];
+    return balances(rp.totals, rp.S, rp.start.cents).map((v, i) => (Math.round(v) < -L ? i : -1)).filter((i) => i >= 0);
   }
 
   /** Möglichst wenige Zahlungen, damit alle ausgeglichen sind. Eingabe in Cent. */
@@ -378,6 +424,11 @@
     const p = [];
     const act = g.active || [];
     if (act.length !== 4) p.push(`Wähle genau 4 Spieler am Tisch (gerade ${act.length}).`);
+    if (g.kind === "direkt") {
+      const vals = act.map((x) => Number((g.direkt || {})[x]) || 0);
+      if (!vals.some((v) => v !== 0)) p.push("Trage mindestens einen Betrag ein.");
+      return p;
+    }
     if (g.kind === "solo") {
       if (typeof g.soloWon !== "boolean") p.push("Hat der Solist gewonnen oder verloren?");
       if (!act.includes(g.soloist)) p.push("Wer hat das Solo gespielt?");
@@ -396,7 +447,7 @@
   }
 
   const api = {
-    BOCK_NAMES, AUTO_TRIGGERS, uid, dopplungsStufen, dopplungen, defaultSettings, normalizeSettings, sitOut, validOrder, baseTacken,
+    BOCK_NAMES, AUTO_TRIGGERS, uid, dopplungsStufen, dopplungen, defaultSettings, normalizeSettings, sitOut, validOrder, baseTacken, capBalances, capped, direktScores,
     evalGame, bockTriggers, replay, balances, money, startValues, transfers, pflichtOffen, validateGame, euro,
   };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
