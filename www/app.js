@@ -2,7 +2,7 @@
 (function () {
   "use strict";
   const DK = window.DK;
-  const APP_VERSION = "2.4.0";
+  const APP_VERSION = "2.5.0";
   const LS_KEY = "kreuzdame.v2";
   const BK_KEY = "kreuzdame.sicherungen";
   const TRASH_DAYS = 30;
@@ -21,6 +21,7 @@
   function normalize(d) {
     const out = Object.assign(emptyData(), d || {});
     out.players = Array.isArray(out.players) ? out.players.filter((p) => p && p.id && p.name) : [];
+    for (const p of out.players) if (!(p.color >= 0 && p.color < NCOL)) p.color = freeColor(out.players.filter((x) => x !== p && x.color >= 0).map((x) => x.color));
     out.defaults = DK.normalizeSettings(out.defaults);
     out.sessions = out.sessions && typeof out.sessions === "object" ? out.sessions : {};
     // Papierkorb: Einträge älter als 30 Tage verschwinden endgültig
@@ -40,11 +41,41 @@
     }
     return out;
   }
-  function ensurePlayer(d, name) {
+  /* ---------- Spielerfarben ---------- */
+  const NCOL = 6;
+  const COLOR_NAMES = ["Salbei", "Himmelblau", "Sand", "Rosé", "Flieder", "Grau"];
+  /** Die am wenigsten benutzte Farbe (bei Gleichstand die erste). */
+  function freeColor(used) {
+    const cnt = Array(NCOL).fill(0);
+    for (const c of used) if (c >= 0 && c < NCOL) cnt[c]++;
+    return cnt.indexOf(Math.min(...cnt));
+  }
+  /** Farben für eine Tischrunde: jeder behält seine Farbe, doppelte weichen auf eine freie aus. */
+  function tableColors(wanted) {
+    const taken = [];
+    return wanted.map((c) => {
+      const col = c >= 0 && !taken.includes(c) ? c : freeColor(taken.concat(wanted.filter((x) => x >= 0 && !taken.includes(x))));
+      taken.push(col);
+      return col;
+    });
+  }
+  function playerColor(id) {
+    const p = DATA.players.find((x) => x.id === id);
+    return p && p.color >= 0 ? p.color : -1;
+  }
+  function sessionColors(s) {
+    return tableColors(s.playerIds.map(playerColor));
+  }
+  function neuColors() {
+    return tableColors(neu.players.map((n) => { const p = DATA.players.find((x) => x.name.toLowerCase() === n.toLowerCase()); return p && p.color >= 0 ? p.color : -1; }));
+  }
+  const pc = (c) => `--pc:var(--pc${c});--pi:var(--pi${c})`;
+
+  function ensurePlayer(d, name, color) {
     const n = String(name).trim();
     let p = d.players.find((x) => x.name.toLowerCase() === n.toLowerCase());
     if (!p) {
-      p = { id: DK.uid(), name: n };
+      p = { id: DK.uid(), name: n, color: color >= 0 ? color : freeColor(d.players.map((x) => x.color)) };
       d.players.push(p);
     }
     return p;
@@ -431,7 +462,7 @@
     h += `</section>`;
     if (top.length) {
       h += `<section><div class="sec-head"><h2>Ewige Tabelle</h2><a class="linkbtn" href="#statistik">Alle Zahlen</a></div><div class="leader">` +
-        top.map((p, i) => `<div class="lcard"><span class="rank">${i + 1}.</span><span class="nm">${esc(p.name)}</span><span class="pt ${cls(p.cents)}">${euro(p.cents)}</span><span class="small muted">${p.abende} ${plural(p.abende, "Abend", "Abende")} · ${p.games ? Math.round((p.won / p.games) * 100) : 0} % gewonnen</span></div>`).join("") + `</div></section>`;
+        top.map((p, i) => `<div class="lcard tint" style="${pc(Math.max(0, playerColor(p.id)))}"><span class="rank">${i + 1}.</span><span class="nm">${esc(p.name)}</span><span class="pt ${cls(p.cents)}">${euro(p.cents)}</span><span class="small muted">${p.abende} ${plural(p.abende, "Abend", "Abende")} · ${p.games ? Math.round((p.won / p.games) * 100) : 0} % gewonnen</span></div>`).join("") + `</div></section>`;
     }
     h += `<section><h2>Eure Regeln</h2><div class="panel" style="display:flex;flex-direction:column;gap:10px"><p class="muted">${esc(rulesSummary(DATA.defaults))}</p><div><a class="btn small" href="#einstellungen">Regeln anpassen</a></div></div></section>`;
     h += `<section><div class="teaser"><span class="suit" aria-hidden="true">♠</span><div><h3>Skat kommt später dazu</h3><p class="muted small">Eure Spieler und Abende bleiben dabei erhalten.</p></div></div></section></main>`;
@@ -473,7 +504,8 @@
       <div class="field"><label class="label" for="neu-name">Name</label><input class="input" id="neu-name" data-neu="name" value="${esc(neu.name)}" maxlength="60"></div></section>
       <section><div class="sec-head"><h3>Wer spielt mit?</h3><span class="small muted">${n} von 4 bis 6 · in Sitzreihenfolge</span></div>`;
     if (n) {
-      h += `<div class="seats">` + neu.players.map((p, i) => `<div class="seat"><span class="n">${i + 1}</span><b>${esc(p)}</b>
+      const cols = neuColors();
+      h += `<div class="seats">` + neu.players.map((p, i) => `<div class="seat tint" style="${pc(cols[i])}"><span class="n">${i + 1}</span><b>${esc(p)}</b>
         <button class="iconbtn" data-act="neu-dealer" data-i="${i}" aria-pressed="${neu.startDealer === i}" aria-label="${esc(p)} gibt zuerst">G</button>
         <button class="iconbtn" data-act="neu-up" data-i="${i}" aria-label="${esc(p)} nach oben" ${i === 0 ? "disabled" : ""}>↑</button>
         <button class="iconbtn" data-act="neu-del" data-i="${i}" aria-label="${esc(p)} entfernen">✕</button></div>`).join("") +
@@ -499,7 +531,8 @@
     neu.newName = "";
   }
   function startAbend() {
-    const ids = neu.players.map((n) => ensurePlayer(DATA, n).id);
+    const cols = neuColors();
+    const ids = neu.players.map((n, i) => ensurePlayer(DATA, n, cols[i]).id);
     const s = {
       id: DK.uid(), name: neu.name.trim() || "Spielabend", created: Date.now(), updated: Date.now(),
       players: neu.players.map((n) => ensurePlayer(DATA, n).name), playerIds: ids, startDealer: neu.startDealer,
@@ -541,12 +574,14 @@
     const S = rp.S, nx = rp.next;
     const bal = DK.money(rp);
     const order = nm.map((_, i) => i).sort((a, b) => rp.totals[b] - rp.totals[a]);
+    const cols = sessionColors(s);
+    const leader = s.games.length && rp.totals[order[0]] > 0 && rp.totals[order[0]] > rp.totals[order[1]] ? order[0] : -1;
     let h = "";
     if (!s.closed && nx.lastRound) h += `<div class="banner"><span><b>Letzte Runde!</b> Noch ${nx.gamesLeftInRound} ${plural(nx.gamesLeftInRound, "Spiel", "Spiele")}, dann ist die geplante Rundenzahl erreicht.</span></div>`;
     if (!s.closed && nx.plannedDone) h += `<div class="banner"><span><b>Geplante Runden geschafft.</b> Zeit für die Abrechnung.</span><button class="btn small" data-act="close">Abend beenden</button></div>`;
     h += `<section><div class="board">` + order.map((i) => {
       const out = !s.closed && nx.sitting && nx.sitting.includes(i);
-      return `<div class="pcard ${out ? "out" : ""}"><span class="nm"><span>${esc(nm[i])}</span>${!s.closed && S.showDealer && nx.dealer === i ? `<span class="badge geber">Geber</span>` : ""}${out && nx.dealer !== i ? `<span class="badge">setzt aus</span>` : ""}</span>
+      return `<div class="pcard tint ${out ? "out" : ""} ${i === leader ? "lead" : ""}" style="${pc(cols[i])}"><span class="nm"><span>${esc(nm[i])}</span>${i === leader ? `<span class="crown" title="Führt">♣</span>` : ""}${!s.closed && S.showDealer && nx.dealer === i ? `<span class="badge geber">Geber</span>` : ""}${out && nx.dealer !== i ? `<span class="badge">setzt aus</span>` : ""}</span>
         <span class="pt ${cls(rp.totals[i])}">${sgn(rp.totals[i])}</span>${S.tackenCent ? `<span class="eur">${euro(bal[i])}</span>` : ""}</div>`;
     }).join("") + `</div></section>`;
     if (!s.games.length) {
@@ -590,8 +625,9 @@
   }
 
   function tabSpiele(s, rp, nm) {
+    const scols = sessionColors(s);
     if (!s.games.length && !rp.start.any) return `<div class="empty"><h3>Noch keine Spiele</h3><p class="muted">Hier entsteht der Spielblock: jede Zeile ein Spiel, jede Spalte ein Spieler.</p></div>`;
-    let h = `<section><p class="small muted">Tippe auf ein Spiel, um es zu ändern oder zu löschen. Ein dicker Strich trennt die Runden.</p><div class="pad"><table><thead><tr><th>#</th><th>Spiel</th>${nm.map((p) => `<th>${esc(p)}</th>`).join("")}</tr></thead><tbody>`;
+    let h = `<section><p class="small muted">Tippe auf ein Spiel, um es zu ändern oder zu löschen. Ein dicker Strich trennt die Runden.</p><div class="pad"><table><thead><tr><th>#</th><th>Spiel</th>${nm.map((p, i) => `<th class="pth" style="${pc(scols[i])}">${esc(p)}</th>`).join("")}</tr></thead><tbody>`;
     if (rp.start.any) {
       h += `<tr class="roundend"><td class="num muted">–</td><td><div>Übertrag</div><div class="gtype">${rp.start.unit === "euro" ? "in Euro" : "frühere Abende"}</div></td>${rp.start.values.map((v) => `<td class="v ${cls(v)}">${fmtVal(v, rp.start.unit)}</td>`).join("")}</tr>`;
     }
@@ -614,6 +650,7 @@
   }
 
   function tabAbrechnung(s, rp, nm) {
+    const acols = sessionColors(s);
     const S = rp.S, bal = DK.money(rp);
     const stat = nm.map(() => ({ g: 0, w: 0, so: 0, sw: 0 }));
     s.games.forEach((g) => {
@@ -626,12 +663,12 @@
     });
     let h = `<section><h3>Punkte und Geld</h3><div class="pad"><table><thead><tr><th>Spieler</th><th></th><th>Tacken</th>${S.tackenCent ? "<th>Betrag</th>" : ""}<th>Gewonnen</th><th>Soli</th></tr></thead><tbody>`;
     nm.map((_, i) => i).sort((a, b) => bal[b] - bal[a]).forEach((i) => {
-      h += `<tr><td>${esc(nm[i])}</td><td></td><td class="v ${cls(rp.totals[i])}">${sgn(rp.totals[i])}</td>${S.tackenCent ? `<td class="v ${cls(bal[i])}">${euro(bal[i])}</td>` : ""}<td class="v">${stat[i].w} / ${stat[i].g}</td><td class="v">${stat[i].sw} / ${stat[i].so}</td></tr>`;
+      h += `<tr><td><span class="pn" style="${pc(acols[i])}">${esc(nm[i])}</span></td><td></td><td class="v ${cls(rp.totals[i])}">${sgn(rp.totals[i])}</td>${S.tackenCent ? `<td class="v ${cls(bal[i])}">${euro(bal[i])}</td>` : ""}<td class="v">${stat[i].w} / ${stat[i].g}</td><td class="v">${stat[i].sw} / ${stat[i].so}</td></tr>`;
     });
     h += `</tbody></table></div>${rp.start.any ? `<p class="small muted">Inklusive Übertrag von vorherigen Abenden (${rp.start.unit === "euro" ? "in Euro" : "in Tacken"}).</p>` : ""}${S.schreibweise === "nurGewinner" ? `<p class="small muted">Es wurden nur Gewinner-Tacken geschrieben. Der Betrag rechnet gegen den Durchschnitt der Runde.</p>` : ""}</section>`;
     if (S.tackenCent) {
       const tr = DK.transfers(bal);
-      h += `<section><h3>Wer zahlt wem?</h3>${tr.length ? `<div class="transfers">${tr.map(([a, b, x]) => `<div class="tr"><b>${esc(nm[a])}</b><span class="muted">zahlt an</span><b>${esc(nm[b])}</b><span class="amt">${euro(x)}</span></div>`).join("")}</div>` : `<p class="muted">Alle stehen auf null. Niemand muss zahlen.</p>`}
+      h += `<section><h3>Wer zahlt wem?</h3>${tr.length ? `<div class="transfers">${tr.map(([a, b, x]) => `<div class="tr"><b class="pn" style="${pc(acols[a])}">${esc(nm[a])}</b><span class="muted">zahlt an</span><b class="pn" style="${pc(acols[b])}">${esc(nm[b])}</b><span class="amt">${euro(x)}</span></div>`).join("")}</div>` : `<p class="muted">Alle stehen auf null. Niemand muss zahlen.</p>`}
         <p class="small muted">${fmtN(S.tackenCent)} Cent pro Tacken.</p></section>`;
     }
     if (s.closed && !s.demo && (DATA.lastExport || 0) < (s.updated || 0)) {
@@ -649,9 +686,9 @@
       return `<section><div class="sec-head"><h3>Sitzordnung</h3><button class="linkbtn" data-act="sitz-edit">Ändern</button></div>
         <p class="small muted">${o.map((i, k) => `${k + 1}. ${esc(nm[i])}${i === rp.next.dealer ? " (gibt als Nächstes)" : ""}`).join(" · ")}</p></section>`;
     }
-    const o = sitzEdit.order;
+    const o = sitzEdit.order, cols = sessionColors(s);
     return `<section class="panel" style="gap:12px"><h3>Sitzordnung ändern</h3>
-      <div class="seats">${o.map((i, k) => `<div class="seat"><span class="n">${k + 1}</span><b>${esc(nm[i])}</b>
+      <div class="seats">${o.map((i, k) => `<div class="seat tint" style="${pc(cols[i])}"><span class="n">${k + 1}</span><b>${esc(nm[i])}</b>
         <button class="iconbtn" data-act="sitz-dealer" data-p="${i}" aria-pressed="${sitzEdit.dealer === i}" aria-label="${esc(nm[i])} gibt als Nächstes">G</button>
         <button class="iconbtn" data-act="sitz-up" data-k="${k}" aria-label="${esc(nm[i])} nach oben" ${k === 0 ? "disabled" : ""}>↑</button></div>`).join("")}</div>
       <p class="small muted">Reihenfolge im Uhrzeigersinn. „G“ markiert, wer ${nG ? "das nächste Spiel" : "das erste Spiel"} gibt.${nG ? ` Die neue Sitzordnung gilt ab Spiel ${nG + 1}. Die bisherigen Spiele bleiben, wie sie sind.` : ""}</p>
@@ -755,7 +792,7 @@
       ${sw(scope, "pflichtGeberBleibt", S.pflichtGeberBleibt, "Nach einem Pflichtsolo gibt derselbe Geber noch einmal")}
     </section>
     <section class="sgroup"><header><h3>Hausregeln-Notiz</h3><p class="small muted">Für alles, was die App nicht rechnen muss, z. B. „Zweite Herz-Zehn sticht die erste“.</p></header>
-      <div class="srule wide"><textarea class="input" style="font-family:var(--f-body);font-size:.95rem" data-set="notiz" data-scope="${scope}" aria-label="Hausregeln-Notiz" maxlength="2000">${esc(S.notiz)}</textarea></div>
+      <div class="srule wide"><textarea class="input" style="font-family:var(--f-body);font-size:16px" data-set="notiz" data-scope="${scope}" aria-label="Hausregeln-Notiz" maxlength="2000">${esc(S.notiz)}</textarea></div>
     </section>`;
     return h;
   }
@@ -764,8 +801,8 @@
     const bks = backups();
     return `<main class="wrap"><section><h2>Einstellungen</h2><p class="muted">Diese Regeln gelten für jeden neuen Abend. Einen laufenden Abend änderst du in seinem Reiter „Regeln“.</p></section>
       ${settingsForm(DATA.defaults, "default")}
-      <section class="sgroup"><header><h3>Spieler</h3><p class="small muted">Umbenennen ändert den Namen in allen Abenden und in der Statistik.</p></header>
-        <div class="srule wide"><div class="listed">${DATA.players.length ? DATA.players.map((p) => `<div class="lrow noval" style="grid-template-columns:1fr auto"><input class="input" aria-label="Name von ${esc(p.name)}" data-player="${esc(p.id)}" value="${esc(p.name)}" maxlength="24"><button class="iconbtn" data-act="player-del" data-id="${esc(p.id)}" aria-label="${esc(p.name)} löschen" ${playerInUse(p.id) ? "disabled title=\"Spielt in einem Abend mit\"" : ""}>✕</button></div>`).join("") : `<p class="small muted">Noch keine Spieler. Sie kommen beim ersten Abend dazu.</p>`}</div></div>
+      <section class="sgroup"><header><h3>Spieler</h3><p class="small muted">Umbenennen ändert den Namen in allen Abenden und in der Statistik. Tippe auf den Farbpunkt, um die Farbe eines Spielers zu wechseln.</p></header>
+        <div class="srule wide"><div class="listed">${DATA.players.length ? DATA.players.map((p) => `<div class="lrow noval" style="grid-template-columns:auto 1fr auto"><button class="swatch" style="${pc(p.color)}" data-act="player-color" data-id="${esc(p.id)}" aria-label="Farbe von ${esc(p.name)}: ${COLOR_NAMES[p.color]}. Tippen für die nächste Farbe" title="${COLOR_NAMES[p.color]}"></button><input class="input" aria-label="Name von ${esc(p.name)}" data-player="${esc(p.id)}" value="${esc(p.name)}" maxlength="24"><button class="iconbtn" data-act="player-del" data-id="${esc(p.id)}" aria-label="${esc(p.name)} löschen" ${playerInUse(p.id) ? "disabled title=\"Spielt in einem Abend mit\"" : ""}>✕</button></div>`).join("") : `<p class="small muted">Noch keine Spieler. Sie kommen beim ersten Abend dazu.</p>`}</div></div>
       </section>
       <section class="sgroup"><header><h3>Sicherung</h3><p class="small muted">Die Daten liegen nur auf diesem Gerät. Die App legt automatisch Sicherungen an, aber die liegen am selben Ort. Gegen Handyverlust oder gelöschte Browserdaten hilft nur eine Sicherungsdatei, z. B. in Google Drive, iCloud oder per WhatsApp an dich selbst.</p>
         <p class="small"><b>Letzte Sicherungsdatei:</b> ${DATA.lastExport ? agoText(Math.floor((Date.now() - DATA.lastExport) / 86400000)) + " (" + fmtDate(DATA.lastExport) + ")" : "noch nie"}${persistInfo ? ` · <b>Dauerhafter Speicher:</b> ${persistInfo}` : ""}</p></header>
@@ -847,21 +884,21 @@
     const root = $("#sheet");
     const s = current();
     if (!draft || !s) { root.innerHTML = ""; return; }
-    const S = DK.normalizeSettings(s.settings), nm = names(s), n = nm.length, d = draft;
+    const S = DK.normalizeSettings(s.settings), nm = names(s), n = nm.length, d = draft, dcols = sessionColors(s);
     const solo = d.kind === "solo";
     const level = draftLevel(s);
     let h = `<div class="sheet" data-act="sheet-bg"><div class="inner" role="dialog" aria-modal="true" aria-labelledby="sh-t"><div class="wrap">
       <header><h2 id="sh-t">${d.editIndex != null ? `Spiel ${d.editIndex + 1} ändern` : `Spiel ${s.games.length + 1} eintragen`}</h2><button class="iconbtn" data-act="close-sheet" aria-label="Schließen">✕</button></header>
       <div class="seg big" role="group" aria-label="Spielart"><button data-act="d-kind" data-v="normal" aria-pressed="${!solo}">Normalspiel</button><button data-act="d-kind" data-v="solo" aria-pressed="${solo}">Solo</button></div>`;
     if (n > 4) {
-      h += `<details ${S.aussetzen === "manuell" || d.active.length !== 4 ? "open" : ""}><summary>Am Tisch: ${d.active.map((i) => esc(nm[i])).join(", ")}</summary><div class="chips" style="margin-top:10px">${nm.map((p, i) => `<button class="chip" data-act="d-active" data-i="${i}" aria-pressed="${d.active.includes(i)}">${esc(p)}</button>`).join("")}</div></details>`;
+      h += `<details ${S.aussetzen === "manuell" || d.active.length !== 4 ? "open" : ""}><summary>Am Tisch: ${d.active.map((i) => esc(nm[i])).join(", ")}</summary><div class="chips" style="margin-top:10px">${nm.map((p, i) => `<button class="chip pchip" style="${pc(dcols[i])}" data-act="d-active" data-i="${i}" aria-pressed="${d.active.includes(i)}">${esc(p)}</button>`).join("")}</div></details>`;
     }
     if (solo) {
       h += `<section><span class="label">Ergebnis</span><div class="seg" role="group" aria-label="Solo gewonnen oder verloren"><button data-act="d-solowon" data-v="1" aria-pressed="${d.soloWon === true}">Gewonnen</button><button data-act="d-solowon" data-v="0" aria-pressed="${d.soloWon === false}">Verloren</button></div></section>
-        <section><span class="label">Wer hat das Solo gespielt?</span><div class="chips">${d.active.map((i) => `<button class="chip win" data-act="d-soloist" data-i="${i}" aria-pressed="${d.soloist === i}">${esc(nm[i])}</button>`).join("")}</div>
+        <section><span class="label">Wer hat das Solo gespielt?</span><div class="chips">${d.active.map((i) => `<button class="chip win pchip" style="${pc(dcols[i])}" data-act="d-soloist" data-i="${i}" aria-pressed="${d.soloist === i}">${esc(nm[i])}</button>`).join("")}</div>
         ${S.pflichtsolo ? `<label class="row" style="justify-content:space-between"><span>Pflichtsolo${S.pflichtGeberBleibt ? " (Geber gibt danach noch einmal)" : ""}</span><span class="switch"><input type="checkbox" data-d="pflicht" ${d.pflicht ? "checked" : ""}><span></span></span></label>` : ""}</section>`;
     } else {
-      h += `<section><span class="label">Wer hat gewonnen?</span><div class="chips">${d.active.map((i) => `<button class="chip win" data-act="d-winner" data-i="${i}" aria-pressed="${d.winners.includes(i)}">${esc(nm[i])}</button>`).join("")}</div></section>`;
+      h += `<section><span class="label">Wer hat gewonnen?</span><div class="chips">${d.active.map((i) => `<button class="chip win pchip" style="${pc(dcols[i])}" data-act="d-winner" data-i="${i}" aria-pressed="${d.winners.includes(i)}">${esc(nm[i])}</button>`).join("")}</div></section>`;
     }
     h += `<section><label class="label" for="d-tacken">Tacken</label><div class="stepper"><button data-act="d-tstep" data-v="-1" aria-label="Ein Tacken weniger">−</button><input class="input" id="d-tacken" data-d="tacken" type="text" inputmode="numeric" value="${esc(d.tacken)}" placeholder="0" autocomplete="off"><button data-act="d-tstep" data-v="1" aria-label="Ein Tacken mehr">+</button></div>
       <div class="chips">${[1, 2, 3, 4, 5, 6, 8].map((v) => `<button class="chip" data-act="d-tset" data-v="${v}" aria-pressed="${String(d.tacken) === String(v)}">${v}</button>`).join("")}</div></section>`;
@@ -1049,6 +1086,17 @@
         break;
       }
       case "list-del": { const S = scopeSettings(el.dataset.scope); S[el.dataset.list].splice(+el.dataset.i, 1); touchScope(el.dataset.scope); render(); break; }
+      case "player-color": {
+        const p = DATA.players.find((x) => x.id === el.dataset.id);
+        if (p) {
+          // nächste Farbe, die noch niemand hat (wenn möglich)
+          const used = DATA.players.filter((x) => x !== p).map((x) => x.color);
+          let c = (p.color + 1) % NCOL;
+          for (let k = 0; k < NCOL - 1 && used.includes(c); k++) c = (c + 1) % NCOL;
+          p.color = c; save(); render();
+        }
+        break;
+      }
       case "player-del": DATA.players = DATA.players.filter((p) => p.id !== el.dataset.id); save(); render(); break;
       case "export": exportFile(); break;
       case "trash-restore": restoreFromTrash(el.dataset.id); break;
