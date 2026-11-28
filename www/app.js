@@ -2,7 +2,7 @@
 (function () {
   "use strict";
   const DK = window.DK;
-  const APP_VERSION = "2.5.0";
+  const APP_VERSION = "2.6.0";
   const LS_KEY = "kreuzdame.v2";
   const BK_KEY = "kreuzdame.sicherungen";
   const TRASH_DAYS = 30;
@@ -631,7 +631,7 @@
   function gameTitle(g, nm) {
     if (g.kind === "direkt") return `Direkt eingetragen${g.unit === "euro" ? " (in Euro)" : ""}`;
     if (g.kind === "solo") return `Solo ${nm[g.soloist] || "?"} ${g.soloWon ? "gewonnen" : "verloren"}${g.pflicht ? " (Pflicht)" : ""}`;
-    return "Gewinner: " + (g.winners || []).map((p) => nm[p]).join(" & ");
+    return "Gewinner: " + (g.winners || []).map((p) => nm[p]).join(" & ") + (g.partei ? ` (${g.partei === "re" ? "Re" : "Kontra"})` : "");
   }
 
   function tabSpiele(s, rp, nm) {
@@ -645,7 +645,7 @@
     }
     rp.results.forEach((r, i) => {
       const g = s.games[i];
-      h += `<tr data-act="edit-game" data-i="${i}" class="${r.roundEnd ? "roundend" : ""}"><td class="num muted">${i + 1}</td><td><div>${g.kind === "direkt" ? "Direkt" : `${g.kind === "solo" ? "Solo" : "Normal"} <span class="num">${fmtN(r.base)}</span>`}${r.mult !== 1 ? ` <span class="mult">×${fmtN(r.mult)}</span>` : ""}</div><div class="gtype">${r.triggers.length ? "löst Bock aus" : g.kind === "solo" ? (g.soloWon ? "gewonnen" : "verloren") : ""}</div></td>` +
+      h += `<tr data-act="edit-game" data-i="${i}" class="${r.roundEnd ? "roundend" : ""}"><td class="num muted">${i + 1}</td><td><div>${g.kind === "direkt" ? "Direkt" : `${g.kind === "solo" ? "Solo" : "Normal"} <span class="num">${fmtN(r.base)}</span>`}${r.mult !== 1 ? ` <span class="mult">×${fmtN(r.mult)}</span>` : ""}</div><div class="gtype">${[g.partei ? (g.partei === "re" ? "Re" : "Kontra") : "", r.triggers.length ? "löst Bock aus" : g.kind === "solo" ? (g.soloWon ? "gewonnen" : "verloren") : ""].filter(Boolean).join(" · ")}</div></td>` +
         nm.map((_, pi) => {
           const v = r.scores[pi];
           if (!lauf) return v === undefined ? `<td class="v tie">·</td>` : `<td class="v ${cls(v)}">${sgn(v)}</td>`;
@@ -678,11 +678,12 @@
         if (g.kind === "solo" && p === g.soloist) { stat[p].so++; if (g.soloWon) stat[p].sw++; }
       }
     });
+    const rk = reKontra([s]);
     let h = `<section><h3>Punkte und Geld</h3><div class="pad"><table><thead><tr><th>Spieler</th><th></th><th>Tacken</th>${S.tackenCent ? "<th>Betrag</th>" : ""}<th>Gewonnen</th><th>Soli</th></tr></thead><tbody>`;
     nm.map((_, i) => i).sort((a, b) => bal[b] - bal[a]).forEach((i) => {
       h += `<tr><td><span class="pn" style="${pc(acols[i])}">${esc(nm[i])}</span></td><td></td><td class="v ${cls(rp.totals[i])}">${sgn(rp.totals[i])}</td>${S.tackenCent ? `<td class="v ${cls(bal[i])}">${euro(bal[i])}</td>` : ""}<td class="v">${stat[i].w} / ${stat[i].g}</td><td class="v">${stat[i].sw} / ${stat[i].so}</td></tr>`;
     });
-    h += `</tbody></table></div>${rp.start.any ? `<p class="small muted">Inklusive Übertrag von vorherigen Abenden (${rp.start.unit === "euro" ? "in Euro" : "in Tacken"})${s.hideStart ? ", auch wenn er im Stand ausgeblendet ist" : ""}.</p>` : ""}${S.schreibweise === "nurGewinner" ? `<p class="small muted">Es wurden nur Gewinner-Tacken geschrieben. Der Betrag rechnet gegen den Durchschnitt der Runde.</p>` : ""}</section>`;
+    h += `</tbody></table></div>${rk.re + rk.kontra ? `<p class="small muted">Re gewonnen: <b>${rk.re}</b> · Kontra gewonnen: <b>${rk.kontra}</b></p>` : ""}${rp.start.any ? `<p class="small muted">Inklusive Übertrag von vorherigen Abenden (${rp.start.unit === "euro" ? "in Euro" : "in Tacken"})${s.hideStart ? ", auch wenn er im Stand ausgeblendet ist" : ""}.</p>` : ""}${S.schreibweise === "nurGewinner" ? `<p class="small muted">Es wurden nur Gewinner-Tacken geschrieben. Der Betrag rechnet gegen den Durchschnitt der Runde.</p>` : ""}</section>`;
     if (S.tackenCent) {
       const tr = DK.transfers(bal);
       h += `<section><h3>Wer zahlt wem?</h3>${tr.length ? `<div class="transfers">${tr.map(([a, b, x]) => `<div class="tr"><b class="pn" style="${pc(acols[a])}">${esc(nm[a])}</b><span class="muted">zahlt an</span><b class="pn" style="${pc(acols[b])}">${esc(nm[b])}</b><span class="amt">${euro(x)}</span></div>`).join("")}</div>` : `<p class="muted">Alle stehen auf null. Niemand muss zahlen.</p>`}
@@ -785,6 +786,7 @@
     <section class="sgroup"><header><h3>Ansagen und Verdoppeln</h3><p class="small muted">Ihr spielt mit Pflichtansage: Ein einfaches Re oder Kontra zählt nicht. Re auf Kontra (oder Kontra auf Re) verdoppelt, danach kann noch Sub und zuletzt In kommen. Beispiel: 3 Tacken mit Sub ergibt 12.</p></header>
       ${sw(scope, "subErlaubt", S.subErlaubt, "„Sub“ erlaubt (nochmal ×2)")}
       ${sw(scope, "inErlaubt", S.inErlaubt, "„In“ erlaubt (nochmal ×2, danach ist Schluss)")}
+      ${sw(scope, "kontraAlten", S.kontraAlten, "Kontra gewinnt: „Gegen die Alten“ mitzählen", "Beim Eintragen wird es automatisch angetippt, wenn du „Kontra“ wählst. Abwählen geht jederzeit.")}
     </section>
     <section class="sgroup"><header><h3>Eigene Faktoren</h3><p class="small muted">Für weitere Hausregeln, die den Spielwert vervielfachen. Werden beim Eintragen angetippt.</p></header>
       ${listEditor(scope, "faktoren", S.faktoren, "mult", "Faktor", "Faktor hinzufügen")}
@@ -845,13 +847,19 @@
   }
 
   /* ---------- Statistik ---------- */
+  /** Wie oft hat Re bzw. Kontra gewonnen (nur Spiele, bei denen die Partei angetippt wurde)? */
+  function reKontra(list) {
+    const c = { re: 0, kontra: 0 };
+    for (const s of list) for (const g of s.games) if (g.kind === "normal" && (g.partei === "re" || g.partei === "kontra")) c[g.partei]++;
+    return c;
+  }
   function viewStatistik() {
     const t = allTime();
     if (!t.length) return `<main class="wrap"><section><h2>Statistik</h2><div class="empty"><p class="muted">Sobald ihr einen Abend gespielt habt, steht hier, wer über alle Abende vorne liegt. Beispielabende zählen nicht mit.</p><a class="btn primary" href="#neu">Abend anlegen</a></div></section></main>`;
     return `<main class="wrap"><section><h2>Statistik über alle Abende</h2><p class="small muted">Beispielabende zählen nicht mit.</p>
       <div class="pad"><table><thead><tr><th>Spieler</th><th></th><th>Geld</th><th>Tacken</th><th>Abende</th><th>Spiele</th><th>Gewonnen</th><th>Soli</th></tr></thead><tbody>` +
       t.map((p) => `<tr><td><b>${esc(p.name)}</b></td><td></td><td class="v ${cls(p.cents)}">${euro(p.cents)}</td><td class="v ${cls(p.pts)}">${sgn(p.pts)}</td><td class="v">${p.abende}</td><td class="v">${p.games}</td><td class="v">${p.games ? Math.round((p.won / p.games) * 100) : 0} %</td><td class="v">${p.solosWon} / ${p.solos}</td></tr>`).join("") +
-      `</tbody></table></div></section></main>`;
+      `</tbody></table></div>${(() => { const rk = reKontra(Object.values(DATA.sessions).filter((x) => !x.demo)); const n = rk.re + rk.kontra; return n ? `<p class="small muted" style="margin-top:10px">Re gegen Kontra (wo angetippt): Re gewann <b>${rk.re}</b> ${plural(rk.re, "Mal", "Mal")} (${Math.round((rk.re / n) * 100)} %), Kontra <b>${rk.kontra}</b> ${plural(rk.kontra, "Mal", "Mal")} (${Math.round((rk.kontra / n) * 100)} %).</p>` : ""; })()}</section></main>`;
   }
 
   /* ---------- Spiel eintragen ---------- */
@@ -861,7 +869,7 @@
       const g = JSON.parse(JSON.stringify(s.games[editIndex]));
       const dvals = {};
       if (g.kind === "direkt") for (const [p, v] of Object.entries(g.direkt || {})) dvals[p] = String(v).replace(".", ",");
-      return Object.assign({ zusatz: {}, zusatzFrei: 0, faktoren: [], bockHand: [], dopplungen: 0, winners: [], soloWon: null, soloist: null, tacken: "" }, g, { editIndex, tacken: g.tacken == null ? "" : String(g.tacken), dvals, dunit: g.unit || "tacken" });
+      return Object.assign({ zusatz: {}, zusatzFrei: 0, faktoren: [], bockHand: [], dopplungen: 0, winners: [], soloWon: null, soloist: null, tacken: "" }, g, { editIndex, tacken: g.tacken == null ? "" : String(g.tacken), dvals, dunit: g.unit || "tacken", altenAuto: g.partei === "kontra" && (g.zusatz || {}).alten === 1 });
     }
     const rp = DK.replay(s), n = s.players.length;
     let active;
@@ -895,7 +903,8 @@
       for (const p of g.active) { const v = parseNum(g.dvals[p]); if (v) direkt[p] = v; }
       return { kind: "direkt", active: g.active, direkt, unit: g.dunit === "euro" ? "euro" : "tacken" };
     }
-    delete g.dvals; delete g.dunit;
+    delete g.dvals; delete g.dunit; delete g.altenAuto;
+    if (g.kind !== "normal" || !g.partei) delete g.partei;
     g.tacken = String(g.tacken).trim() === "" ? "" : Math.round(Number(String(g.tacken).replace(",", ".")) || 0);
     if (g.kind === "solo") { delete g.winners; } else { delete g.soloist; delete g.soloWon; g.pflicht = false; }
     for (const k of Object.keys(g.zusatz)) if (!g.zusatz[k]) delete g.zusatz[k];
@@ -933,7 +942,8 @@
         <section><span class="label">Wer hat das Solo gespielt?</span><div class="chips">${d.active.map((i) => `<button class="chip win pchip" style="${pc(dcols[i])}" data-act="d-soloist" data-i="${i}" aria-pressed="${d.soloist === i}">${esc(nm[i])}</button>`).join("")}</div>
         ${S.pflichtsolo ? `<label class="row" style="justify-content:space-between"><span>Pflichtsolo${S.pflichtGeberBleibt ? " (Geber gibt danach noch einmal)" : ""}</span><span class="switch"><input type="checkbox" data-d="pflicht" ${d.pflicht ? "checked" : ""}><span></span></span></label>` : ""}</section>`;
     } else {
-      h += `<section><span class="label">Wer hat gewonnen?</span><div class="chips">${d.active.map((i) => `<button class="chip win pchip" style="${pc(dcols[i])}" data-act="d-winner" data-i="${i}" aria-pressed="${d.winners.includes(i)}">${esc(nm[i])}</button>`).join("")}</div></section>`;
+      h += `<section><span class="label">Welche Partei hat gewonnen?</span><div class="seg" role="group" aria-label="Re oder Kontra"><button data-act="d-partei" data-v="re" aria-pressed="${d.partei === "re"}">Re</button><button data-act="d-partei" data-v="kontra" aria-pressed="${d.partei === "kontra"}">Kontra</button></div></section>
+        <section><span class="label">Wer hat gewonnen?</span><div class="chips">${d.active.map((i) => `<button class="chip win pchip" style="${pc(dcols[i])}" data-act="d-winner" data-i="${i}" aria-pressed="${d.winners.includes(i)}">${esc(nm[i])}</button>`).join("")}</div></section>`;
     }
     if (!direkt) {
     h += `<section><label class="label" for="d-tacken">Tacken</label><div class="stepper"><button data-act="d-tstep" data-v="-1" aria-label="Ein Tacken weniger">−</button><input class="input" id="d-tacken" data-d="tacken" type="text" inputmode="numeric" value="${esc(d.tacken)}" placeholder="0" autocomplete="off"><button data-act="d-tstep" data-v="1" aria-label="Ein Tacken mehr">+</button></div>
@@ -1151,6 +1161,18 @@
       case "restore": { const b = backups()[+el.dataset.i]; if (b) importJSON(b.data); break; }
       // Eingabe-Blatt
       case "d-kind": d.kind = el.dataset.v; renderSheet(); break;
+      case "d-partei": {
+        const v = d.partei === el.dataset.v ? null : el.dataset.v;
+        d.partei = v;
+        const S2 = DK.normalizeSettings(s.settings);
+        const alten = S2.zusatz.find((z) => z.id === "alten" && z.on);
+        if (alten && S2.kontraAlten) {
+          if (v === "kontra" && !(d.zusatz.alten > 0)) { d.zusatz.alten = 1; d.altenAuto = true; }
+          else if (v !== "kontra" && d.altenAuto) { delete d.zusatz.alten; d.altenAuto = false; }
+        }
+        renderSheet();
+        break;
+      }
       case "dv-unit": d.dunit = el.dataset.v; renderSheet(); break;
       case "dv-sign": { const i = +el.dataset.i; d.dvals[i] = flipSign(d.dvals[i]); renderSheet(); break; }
       case "d-solowon": d.soloWon = el.dataset.v === "1"; renderSheet(); break;
