@@ -75,6 +75,8 @@ GitHub baut bei jedem Hochladen automatisch eine APK:
 
 Wer einen Versions-Tag hochlädt (z. B. `v2.0.0`), bekommt die APK zusätzlich unter **Releases**.
 
+Die Test-APK kann die Vollversion nicht über Google Play kaufen. Wer sie schon vor Version 3.1 benutzt hat, behält alles (Bestandsschutz), siehe [docs/VOLLVERSION.md](docs/VOLLVERSION.md).
+
 **Für den Google Play Store** braucht es ein Entwicklerkonto (einmalig 25 $) und eine signierte App (`.aab`):
 Android Studio öffnen (`npm run android`), dann *Build → Generate Signed App Bundle*. Den Schlüssel (`.jks`) gut aufheben und nie ins Repository legen.
 
