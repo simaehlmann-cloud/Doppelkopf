@@ -2,7 +2,7 @@
 (function () {
   "use strict";
   const DK = window.DK;
-  const APP_VERSION = "2.12.0";
+  const APP_VERSION = "2.13.0";
   const LS_KEY = "kreuzdame.v2";
   const BK_KEY = "kreuzdame.sicherungen";
   const TRASH_DAYS = 30;
@@ -25,6 +25,7 @@
       if (typeof p.foto !== "string" || !p.foto.startsWith("data:image/")) delete p.foto;
       p.nick = typeof p.nick === "string" ? p.nick.slice(0, 30) : "";
       p.info = typeof p.info === "string" ? p.info.slice(0, 500) : "";
+      if (p.hidden !== true) delete p.hidden; // aus dem Spielerpool genommen (alte Abende bleiben)
     }
     for (const p of out.players) if (!(p.color >= 0 && p.color < NCOL)) p.color = freeColor(out.players.filter((x) => x !== p && x.color >= 0).map((x) => x.color));
     out.defaults = DK.normalizeSettings(out.defaults);
@@ -557,7 +558,7 @@
   function viewNeu() {
     if (!neu) initNeu();
     const n = neu.players.length;
-    const known = DATA.players.map((p) => p.name).filter((p) => !neu.players.some((x) => x.toLowerCase() === p.toLowerCase()));
+    const known = DATA.players.filter((p) => !p.hidden && !neu.players.some((x) => x.toLowerCase() === p.name.toLowerCase()));
     let h = `<main class="wrap"><section><h2>Neuer Spielabend</h2>
       <div class="field"><label class="label" for="neu-name">Name</label><input class="input" id="neu-name" data-neu="name" value="${esc(neu.name)}" maxlength="60"></div></section>
       <section><div class="sec-head"><h3>Wer spielt mit?</h3><span class="small muted">${n} von 4 bis 6 · in Sitzreihenfolge</span></div>`;
@@ -570,7 +571,7 @@
         `</div><p class="small muted">„G“ markiert, wer das erste Spiel gibt. Die Reihenfolge ist die Sitzordnung im Uhrzeigersinn.</p>`;
     }
     h += `<form class="addform" data-form="addplayer"><input class="input" id="neu-new" placeholder="Name eintippen" maxlength="24" value="${esc(neu.newName)}" data-neu="newName" autocomplete="off" enterkeyhint="done"><button class="btn" type="submit" ${n >= 6 ? "disabled" : ""}>Hinzufügen</button></form>`;
-    if (known.length && n < 6) h += `<div class="chips">` + known.map((p) => `<button class="chip" data-act="neu-add" data-name="${esc(p)}">+ ${esc(p)}</button>`).join("") + `</div>`;
+    if (known.length && n < 6) h += `<div class="chips">` + known.map((p) => `<button class="chip pick" data-act="neu-add" data-name="${esc(p.name)}">${avatar(p.id, "sm", false) || `<span class="plus" aria-hidden="true">+</span>`}${esc(p.name)}</button>`).join("") + `</div>`;
     if (n) {
       const vals = neu.players.map((p) => neu.startVals[p.toLowerCase()] ?? "");
       const has = vals.some((v) => parseNum(v) !== 0);
@@ -591,6 +592,7 @@
   function startAbend() {
     const cols = neuColors();
     const ids = neu.players.map((n, i) => ensurePlayer(DATA, n, cols[i]).id);
+    for (const p of DATA.players) if (ids.includes(p.id)) delete p.hidden; // wer wieder mitspielt, ist wieder im Pool
     const s = {
       id: DK.uid(), name: neu.name.trim() || "Spielabend", created: Date.now(), updated: Date.now(),
       players: neu.players.map((n) => ensurePlayer(DATA, n).name), playerIds: ids, startDealer: neu.startDealer,
@@ -908,10 +910,12 @@
 
   function viewEinstellungen() {
     const bks = backups();
+    const pool = DATA.players.filter((p) => !p.hidden), gone = DATA.players.filter((p) => p.hidden);
     return `<main class="wrap"><section><h2>Einstellungen</h2><p class="muted">Diese Regeln gelten für jeden neuen Abend. Einen laufenden Abend änderst du in seinem Reiter „Regeln“.</p></section>
       ${settingsForm(DATA.defaults, "default")}
-      <section class="sgroup"><header><h3>Spieler</h3><p class="small muted">Umbenennen ändert den Namen in allen Abenden und in der Statistik. Tippe auf den Farbpunkt, um die Farbe eines Spielers zu wechseln.</p></header>
-        <div class="srule wide"><div class="listed">${DATA.players.length ? DATA.players.map((p) => `<div class="lrow noval" style="grid-template-columns:auto auto 1fr auto">${avatar(p.id, "sm")}<button class="swatch" style="${pc(p.color)}" data-act="player-color" data-id="${esc(p.id)}" aria-label="Farbe von ${esc(p.name)}: ${COLOR_NAMES[p.color]}. Tippen für die nächste Farbe" title="${COLOR_NAMES[p.color]}"></button><input class="input" aria-label="Name von ${esc(p.name)}" data-player="${esc(p.id)}" value="${esc(p.name)}" maxlength="24"><button class="iconbtn" data-act="player-del" data-id="${esc(p.id)}" aria-label="${esc(p.name)} löschen" ${playerInUse(p.id) ? "disabled title=\"Spielt in einem Abend mit\"" : ""}>✕</button></div>`).join("") : `<p class="small muted">Noch keine Spieler. Sie kommen beim ersten Abend dazu.</p>`}</div></div>
+      <section class="sgroup"><header><h3>Spieler</h3><p class="small muted">Umbenennen ändert den Namen in allen Abenden und in der Statistik. Tippe auf den Farbpunkt, um die Farbe eines Spielers zu wechseln. ✕ löscht einen Spieler. Hat er schon mitgespielt, wird er nur aus dem Pool genommen.</p></header>
+        <div class="srule wide"><div class="listed">${pool.length ? pool.map((p) => `<div class="lrow noval" style="grid-template-columns:auto auto 1fr auto">${avatar(p.id, "sm")}<button class="swatch" style="${pc(p.color)}" data-act="player-color" data-id="${esc(p.id)}" aria-label="Farbe von ${esc(p.name)}: ${COLOR_NAMES[p.color]}. Tippen für die nächste Farbe" title="${COLOR_NAMES[p.color]}"></button><input class="input" aria-label="Name von ${esc(p.name)}" data-player="${esc(p.id)}" value="${esc(p.name)}" maxlength="24">${playerInUse(p.id) ? `<button class="iconbtn" data-act="player-hide" data-id="${esc(p.id)}" aria-label="${esc(p.name)} aus dem Pool nehmen" title="Aus dem Pool nehmen">✕</button>` : `<button class="iconbtn" data-act="player-del" data-id="${esc(p.id)}" aria-label="${esc(p.name)} löschen" title="Löschen">✕</button>`}</div>`).join("") : `<p class="small muted">Noch keine Spieler. Sie kommen beim ersten Abend dazu.</p>`}</div></div>
+        ${gone.length ? `<div class="srule wide"><div class="txt"><b>Aus dem Pool genommen</b><div class="hint">Erscheinen nicht mehr bei „Neuer Spielabend“. Alte Abende und Statistik bleiben.</div></div><div class="listed">${gone.map((p) => `<div class="lrow noval" style="grid-template-columns:auto 1fr auto">${avatar(p.id, "sm")}<span class="muted">${esc(p.name)}</span><button class="btn small" data-act="player-unhide" data-id="${esc(p.id)}">Zurückholen</button></div>`).join("")}</div></div>` : ""}
       </section>
       <section class="sgroup"><header><h3>Sicherung</h3><p class="small muted">Die Daten liegen nur auf diesem Gerät. Die App legt automatisch Sicherungen an, aber die liegen am selben Ort. Gegen Handyverlust oder gelöschte Browserdaten hilft nur eine Sicherungsdatei, z. B. in Google Drive, iCloud oder per WhatsApp an dich selbst.</p>
         <p class="small"><b>Letzte Sicherungsdatei:</b> ${DATA.lastExport ? agoText(Math.floor((Date.now() - DATA.lastExport) / 86400000)) + " (" + fmtDate(DATA.lastExport) + ")" : "noch nie"}${persistInfo ? ` · <b>Dauerhafter Speicher:</b> ${persistInfo}` : ""}</p></header>
@@ -1298,6 +1302,16 @@
       case "back": if (history.length > 1) history.back(); else go("start"); break;
       case "prof-foto-del": { const p = DATA.players.find((x) => x.id === el.dataset.id); if (p) { delete p.foto; save(); render(); toast("Bild entfernt"); } break; }
       case "player-del": DATA.players = DATA.players.filter((p) => p.id !== el.dataset.id); save(); render(); break;
+      case "player-hide": case "player-unhide": {
+        const p = DATA.players.find((x) => x.id === el.dataset.id);
+        if (!p) break;
+        const hide = a === "player-hide";
+        if (hide) p.hidden = true; else delete p.hidden;
+        save(); render();
+        if (hide) toast(`${p.name} ist aus dem Pool genommen.`, { label: "Rückgängig", run: () => { delete p.hidden; save(); render(); } });
+        else toast(`${p.name} ist wieder im Pool.`);
+        break;
+      }
       case "export": exportFile(); break;
       case "trash-restore": restoreFromTrash(el.dataset.id); break;
       case "restore": { const b = backups()[+el.dataset.i]; if (b) importJSON(b.data); break; }

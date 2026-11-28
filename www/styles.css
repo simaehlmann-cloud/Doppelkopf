@@ -239,7 +239,7 @@ textarea.input{min-height:110px;font-family:var(--f-num);font-size:16px}
 .err{color:var(--neg);font-size:.88rem;font-weight:600}
 .note{font-size:.85rem;color:var(--muted);background:var(--soft);border-radius:10px;padding:10px 12px}
 details summary{cursor:pointer;font-weight:600;min-height:32px}
-.toast{position:fixed;left:50%;bottom:calc(84px + env(safe-area-inset-bottom,0px));transform:translateX(-50%);background:var(--ink);color:var(--paper);padding:8px 8px 8px 16px;border-radius:10px;z-index:30;font-weight:600;font-size:.9rem;display:flex;gap:12px;align-items:center;max-width:calc(100vw - 32px);min-height:44px}
+.toast{position:fixed;left:50%;bottom:calc(84px + env(safe-area-inset-bottom,0px));transform:translateX(-50%);background:var(--ink);color:var(--paper);padding:8px 8px 8px 16px;border-radius:10px;z-index:30;font-weight:600;font-size:.9rem;display:flex;gap:12px;align-items:center;width:max-content;max-width:calc(100vw - 32px);box-sizing:border-box;min-height:44px}
 .toast button{background:none;border:0;color:var(--gold);font-weight:800;cursor:pointer;padding:6px 10px}
 
 /* Spielerfarben: dezente Kacheln, jede Person behält ihre Farbe */
@@ -279,6 +279,9 @@ details summary{cursor:pointer;font-weight:600;min-height:32px}
 .av img{width:100%;height:100%;object-fit:cover;display:block}
 .av.sm{width:28px;height:28px;font-size:1rem}
 .av.xs{width:20px;height:20px;margin-right:5px}
+.chip.pick{padding-left:8px}
+.chip.pick .av.sm{width:26px;height:26px}
+.chip.pick .plus{display:inline-grid;place-items:center;width:26px;height:26px;border-radius:50%;background:var(--soft);color:var(--muted);font-weight:700}
 .av.leer{border:1.5px dashed var(--pi);background:transparent}
 a.av,span.av{padding:0;min-width:0;min-height:0}
 .av span{overflow:visible!important;white-space:normal}
