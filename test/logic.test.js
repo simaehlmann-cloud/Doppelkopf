@@ -318,12 +318,20 @@ test("Höchstbetrag pro Spiel: jedes Spiel einzeln gedeckelt, Standard ist pro S
   assert.deepEqual(rp.totals, [80, 80, -80, -80]);
   assert.deepEqual(DK.money(rp), [800, 800, -800, -800]); // pro Abend wäre bei 5 € Schluss
   assert.deepEqual(DK.capped(rp), []);
-  // Solo verloren: Solist zahlt maximal 5 €, Gegner bekommen je ein Drittel
-  const so = session([{ kind: "solo", soloist: 0, soloWon: false, tacken: 30, active: [0, 1, 2, 3] }], undefined, { limitEuro: 5 });
+  // Solo verloren: jeder Gegner bekommt höchstens 5 €, der Solist zahlt also höchstens 15 €
+  const so = session([{ kind: "solo", soloist: 0, soloWon: false, tacken: 60, active: [0, 1, 2, 3] }], undefined, { limitEuro: 5 });
   const r = DK.replay(so).results[0];
+  assert.equal(r.value, 60); // 6 € je Gegner, ungekürzt zahlte der Solist 18 €
   assert.deepEqual(r.capped, [0]);
-  assert.equal(r.scores[0], -50);
-  assert.ok(Math.abs(r.scores[1] + r.scores[2] + r.scores[3] - 50) < 0.02);
+  assert.deepEqual(r.scores, { 0: -150, 1: 50, 2: 50, 3: 50 });
+  // Solo gewonnen: Gegner zahlen je höchstens 5 €, Solist bekommt höchstens 15 €
+  const sw = DK.replay(session([{ kind: "solo", soloist: 1, soloWon: true, tacken: 60, active: [0, 1, 2, 3] }], undefined, { limitEuro: 5 })).results[0];
+  assert.deepEqual(sw.scores, { 0: -50, 1: 150, 2: -50, 3: -50 });
+  assert.deepEqual(sw.capped, [0, 2, 3]);
+  // Solo unter dem Limit bleibt unverändert
+  const sk = DK.replay(session([{ kind: "solo", soloist: 0, soloWon: false, tacken: 40, active: [0, 1, 2, 3] }], undefined, { limitEuro: 5 })).results[0];
+  assert.deepEqual(sk.capped, []);
+  assert.equal(sk.scores[0], -120); // 12 €: unter 15 €, also ungekürzt
   // ohne Limit bleibt alles unverändert
   assert.deepEqual(DK.replay(session([normal({ tacken: 80 })])).results[0].scores, { 0: 80, 1: 80, 2: -80, 3: -80 });
 });

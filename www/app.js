@@ -2,7 +2,7 @@
 (function () {
   "use strict";
   const DK = window.DK;
-  const APP_VERSION = "2.10.0";
+  const APP_VERSION = "2.10.1";
   const LS_KEY = "kreuzdame.v2";
   const BK_KEY = "kreuzdame.sicherungen";
   const TRASH_DAYS = 30;
@@ -628,7 +628,7 @@
       h += `<section><div class="sec-head"><h3>Letztes Spiel</h3><button class="linkbtn" data-act="edit-game" data-i="${gi}">Ändern</button></div>
         <div class="panel" style="display:flex;flex-direction:column;gap:6px"><div><b>${esc(gameTitle(g, nm))}</b>${g.kind === "direkt" ? "" : ` · <span class="num">${fmtN(r.base)} Tacken${r.mult !== 1 ? " × " + fmtN(r.mult) : ""}</span>`}</div>
         <div class="small muted">${(g.active || []).map((p) => `${esc(nm[p])} <span class="num ${cls(r.scores[p])}">${sgn(r.scores[p] || 0)}</span>`).join(" · ")}</div>
-        ${r.capped && r.capped.length ? `<div class="small" style="color:var(--gold);font-weight:600">Limit pro Spiel: ${r.capped.map((p) => esc(nm[p])).join(", ")} ${r.capped.length === 1 ? "gibt" : "geben"} nur ${euro(S.limitEuro * 100)} ab.</div>` : ""}
+        ${r.capped && r.capped.length ? `<div class="small" style="color:var(--gold);font-weight:600">${capText(r, S, nm)}</div>` : ""}
         ${r.triggers.length ? `<div class="small" style="color:var(--gold);font-weight:700">Bockrunde: ${esc(r.triggers.join(", "))}</div>` : ""}</div></section>`;
     }
     {
@@ -655,6 +655,13 @@
     h += `<section><div class="row">${s.closed ? `<button class="btn" data-act="reopen">Abend wieder öffnen</button>` : `<button class="btn" data-act="close">Abend beenden</button>`}
       <button class="btn danger ${armed === "del-session" ? "armed" : ""}" data-act="del-session">${armed === "del-session" ? "Wirklich löschen?" : "Abend löschen"}</button></div></section>`;
     return h;
+  }
+
+  /** Hinweis, wenn das Limit pro Spiel gegriffen hat. */
+  function capText(r, S, nm) {
+    const L = euro(S.limitEuro * 100);
+    if (r.direkt) return `Limit ${L} pro Spiel: ${r.capped.map((p) => esc(nm[p])).join(", ")} ${r.capped.length === 1 ? "zahlt" : "zahlen"} nur ${L}, die Gewinne sind anteilig gekürzt.`;
+    return `Limit ${L} pro Spiel: gekürzt auf ${L} je Spieler${r.solo ? `, der Solist ${euro(S.limitEuro * 100 * (Object.keys(r.scores).length - 1))}` : ""}.`;
   }
 
   function gameTitle(g, nm) {
@@ -815,7 +822,7 @@
     <section class="sgroup"><header><h3>Tacken und Geld</h3></header>
       ${numf(scope, "tackenCent", S.tackenCent, "Cent pro Tacken", "0 schaltet die Umrechnung in Euro aus.")}
       ${numf(scope, "limitEuro", S.limitEuro, "Höchstbetrag (€)", "Niemand zahlt mehr. Die Gewinner bekommen dann anteilig weniger. 0 = kein Limit.")}
-      ${sel(scope, "limitModus", S.limitModus, "Höchstbetrag gilt", "Pro Spiel: In keinem Spiel gibt jemand mehr ab. Pro Abend: Niemand zahlt am Ende mehr.")}
+      ${sel(scope, "limitModus", S.limitModus, "Höchstbetrag gilt", "Pro Spiel: Jeder zahlt oder bekommt je Spiel höchstens diesen Betrag, der Solist bis zum Dreifachen. Pro Abend: Niemand zahlt am Ende mehr.")}
       ${sel(scope, "schreibweise", S.schreibweise, "Wie wird geschrieben?")}
       ${sel(scope, "soloModus", S.soloModus, "Wert eines Solos")}
       ${sw(scope, "aussetzerImSolo", S.aussetzerImSolo, "Aussetzer zahlt beim Solo mit", "Er zählt dann als weiterer Gegenspieler, der Solist bekommt bzw. zahlt das Vierfache.")}
@@ -1084,7 +1091,7 @@
     }
     const raw = Object.assign({}, r.scores);
     DK.capGame(r, S, nm.length);
-    const capNote = r.capped.length ? `<div class="small" style="color:var(--gold);font-weight:600">Limit ${euro(S.limitEuro * 100)} pro Spiel: ${r.capped.map((p) => esc(nm[p])).join(", ")} ${r.capped.length === 1 ? "gibt" : "geben"} nur so viel ab, die Gewinne sind anteilig gekürzt.</div>` : "";
+    const capNote = r.capped.length ? `<div class="small" style="color:var(--gold);font-weight:600">${capText(r, S, nm)}</div>` : "";
     if (g.kind === "direkt") {
       const sum = Math.round(g.active.reduce((a, p) => a + (raw[p] || 0), 0) * 100) / 100;
       const se = $("#dv-sum");

@@ -329,8 +329,11 @@
   }
 
   /**
-   * Höchstbetrag pro Spiel: kein Verlierer gibt in einem Spiel mehr ab als das Limit (in Tacken umgerechnet).
-   * Was dadurch fehlt, wird bei den Gewinnern des Spiels im Verhältnis gekürzt. Setzt r.capped und r.uncapped.
+   * Höchstbetrag pro Spiel: Der Spielwert je Spieler (was ein Gegenspieler zahlt oder bekommt) ist gedeckelt,
+   * umgerechnet in Tacken. Alle Beträge des Spiels werden im selben Verhältnis gekürzt, ein Solist
+   * zahlt oder bekommt also höchstens das Limit mal Zahl der Gegenspieler.
+   * Direkt eingetragene Spiele haben keinen Spielwert: Dort zahlt niemand mehr als das Limit.
+   * Setzt r.capped (Spieler, die abgeben und gekürzt wurden), r.uncapped und r.capFactor.
    */
   function capGame(r, S, n) {
     r.capped = [];
@@ -339,20 +342,34 @@
     if (!L || !cent || S.limitModus !== "spiel") return;
     const Lt = (L * 100) / cent;
     const keys = Object.keys(r.scores).map(Number);
-    // Bei "nur Gewinner" zählt jedes Spiel gegen den Durchschnitt aller Spieler
+    const round2 = (v) => Math.round(v * 100) / 100;
+    if (!r.direkt) {
+      const v = Math.abs(Number(r.value) || 0);
+      if (v <= Lt + 1e-9) return;
+      const f = Lt / v;
+      r.uncapped = Object.assign({}, r.scores);
+      const payers = S.schreibweise === "nurGewinner" ? keys.filter((p) => !r.scores[p]) : keys.filter((p) => r.scores[p] < 0);
+      for (const p of keys) r.scores[p] = round2(r.scores[p] * f);
+      r.capped = payers;
+      r.capFactor = f;
+      return;
+    }
+    // Direkt: Verluste je Spieler deckeln, Gewinner anteilig kürzen (bei "nur Gewinner" gegen den Durchschnitt)
     const avg = S.schreibweise === "nurGewinner" ? keys.reduce((a, p) => a + r.scores[p], 0) / (n || 1) : 0;
     const z = {};
     for (const p of keys) z[p] = r.scores[p] - avg;
     let cut = 0;
-    for (const p of keys) if (z[p] < -Lt - 1e-9) { cut += -Lt - z[p]; z[p] = -Lt; r.capped.push(p); }
+    const capped = [];
+    for (const p of keys) if (z[p] < -Lt - 1e-9) { cut += -Lt - z[p]; z[p] = -Lt; capped.push(p); }
     if (!cut) return;
     const W = keys.reduce((a, p) => a + (z[p] > 0 ? z[p] : 0), 0);
-    if (W <= 0) { r.capped = []; return; }
+    if (W <= 0) return;
     r.uncapped = Object.assign({}, r.scores);
     for (const p of keys) {
       if (z[p] > 0) z[p] -= (cut * z[p]) / W;
-      r.scores[p] = Math.round((z[p] + avg) * 100) / 100;
+      r.scores[p] = round2(z[p] + avg);
     }
+    r.capped = capped;
   }
 
   /** Ist das eine gültige Sitzordnung (jeder Spieler genau einmal)? */
