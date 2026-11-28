@@ -363,3 +363,8 @@ test("Höchstbetrag pro Spiel: jedes Spiel einzeln gedeckelt, Standard ist pro S
   // ohne Limit bleibt alles unverändert
   assert.deepEqual(DK.replay(session([normal({ tacken: 80 })])).results[0].scores, { 0: 80, 1: 80, 2: -80, 3: -80 });
 });
+
+test("Kontra tippt „Gegen die Alten“ standardmäßig nicht mehr an", () => {
+  assert.equal(DK.normalizeSettings({}).kontraAlten, false);
+  assert.equal(DK.normalizeSettings({ kontraAlten: true }).kontraAlten, true);
+});
