@@ -258,3 +258,17 @@ details summary{cursor:pointer;font-weight:600;min-height:32px}
 .pad td.run small{display:block;font-size:.72rem;opacity:.85}
 .chk{display:inline-flex;align-items:center;gap:8px;font-weight:600;font-size:.9rem;min-height:44px;cursor:pointer}
 .chk input{width:20px;height:20px;accent-color:var(--accent)}
+/* Bock-Leiste im Kopf: ein Kästchen pro kommendem Bockspiel */
+:root{--bock1:#c9902a;--bock2:#d9622b;--bock3:#b3352b}
+.bockbar{display:flex;flex-wrap:wrap;align-items:center;gap:6px 12px;margin-top:10px}
+.bockbar .boxes{display:flex;flex-wrap:wrap;gap:4px}
+.bockbar .bx{width:20px;height:20px;border-radius:5px;display:inline-flex;align-items:center;justify-content:center;font-family:var(--f-num);font-size:.72rem;font-weight:800;color:#fff;background:rgba(255,255,255,.12)}
+.bockbar .bx.l1{background:var(--bock1)}
+.bockbar .bx.l2{background:var(--bock2)}
+.bockbar .bx.l3{background:var(--bock3)}
+.bockbar .bx.now{outline:2px solid var(--felt-ink);outline-offset:1px}
+.bockbar .btxt{font-size:.85rem;color:var(--felt-muted)}
+.bockbar .btxt b{color:var(--felt-ink)}
+.pad tr.bl1 td:first-child{box-shadow:inset 4px 0 0 var(--bock1)}
+.pad tr.bl2 td:first-child{box-shadow:inset 4px 0 0 var(--bock2)}
+.pad tr.bl3 td:first-child{box-shadow:inset 4px 0 0 var(--bock3)}

@@ -2,7 +2,7 @@
 (function () {
   "use strict";
   const DK = window.DK;
-  const APP_VERSION = "2.6.0";
+  const APP_VERSION = "2.7.0";
   const LS_KEY = "kreuzdame.v2";
   const BK_KEY = "kreuzdame.sicherungen";
   const TRASH_DAYS = 30;
@@ -547,6 +547,17 @@
     go("abend-" + s.id);
   }
 
+  /** Bock-Leiste: ein Kästchen pro kommendem Bockspiel, Farbe nach Stufe. */
+  function bockBar(S, q) {
+    if (!S.bock || !q || !q.some((x) => x > 0)) return "";
+    const total = q.filter((x) => x > 0).length;
+    const per = {};
+    for (const x of q) if (x > 0) per[x] = (per[x] || 0) + 1;
+    const txt = Object.keys(per).map(Number).sort((a, b) => b - a).map((l) => `${per[l]} × ${DK.BOCK_NAMES[l] || "Bock"}`).join(", ");
+    return `<div class="bockbar" role="img" aria-label="Noch ${total} Bockspiele: ${esc(txt)}"><div class="boxes">${q.map((x, k) => `<span class="bx l${Math.min(x, 3)} ${k === 0 ? "now" : ""}">${x >= 2 ? x : ""}</span>`).join("")}</div>
+      <span class="btxt">Noch <b>${total}</b> ${plural(total, "Bockspiel", "Bockspiele")}: ${esc(txt)}</span></div>`;
+  }
+
   /* ---------- Abend ---------- */
   function viewAbend(s) {
     const rp = DK.replay(s), S = rp.S, n = s.players.length, nx = rp.next, nm = names(s);
@@ -558,7 +569,7 @@
       if (n > 4) h += `<span class="st">Setzt aus <b>${nx.sitting ? nx.sitting.map((i) => esc(nm[i])).join(", ") : "von Hand wählen"}</b></span>`;
       if (nx.level) h += `<span class="st bock">Nächstes Spiel <b>${DK.BOCK_NAMES[nx.level]} ×${fmtN(Math.pow(S.bockMult, nx.level))}</b></span>`;
     }
-    h += `</div><div class="tabs" role="tablist">` +
+    h += `</div>${!s.closed ? bockBar(S, nx.queue) : ""}<div class="tabs" role="tablist">` +
       [["stand", "Stand"], ["spiele", `Spiele (${s.games.length})`], ["abrechnung", "Abrechnung"], ["regeln", "Regeln"]]
         .map(([k, l]) => `<button role="tab" data-act="tab" data-tab="${k}" aria-selected="${tab === k}">${l}</button>`).join("") +
       `</div></div></div><main class="wrap">`;
@@ -645,7 +656,7 @@
     }
     rp.results.forEach((r, i) => {
       const g = s.games[i];
-      h += `<tr data-act="edit-game" data-i="${i}" class="${r.roundEnd ? "roundend" : ""}"><td class="num muted">${i + 1}</td><td><div>${g.kind === "direkt" ? "Direkt" : `${g.kind === "solo" ? "Solo" : "Normal"} <span class="num">${fmtN(r.base)}</span>`}${r.mult !== 1 ? ` <span class="mult">×${fmtN(r.mult)}</span>` : ""}</div><div class="gtype">${[g.partei ? (g.partei === "re" ? "Re" : "Kontra") : "", r.triggers.length ? "löst Bock aus" : g.kind === "solo" ? (g.soloWon ? "gewonnen" : "verloren") : ""].filter(Boolean).join(" · ")}</div></td>` +
+      h += `<tr data-act="edit-game" data-i="${i}" class="${r.roundEnd ? "roundend" : ""} ${r.level ? "bl" + Math.min(r.level, 3) : ""}"><td class="num muted">${i + 1}</td><td><div>${g.kind === "direkt" ? "Direkt" : `${g.kind === "solo" ? "Solo" : "Normal"} <span class="num">${fmtN(r.base)}</span>`}${r.mult !== 1 ? ` <span class="mult">×${fmtN(r.mult)}</span>` : ""}</div><div class="gtype">${[g.partei ? (g.partei === "re" ? "Re" : "Kontra") : "", r.triggers.length ? "löst Bock aus" : g.kind === "solo" ? (g.soloWon ? "gewonnen" : "verloren") : ""].filter(Boolean).join(" · ")}</div></td>` +
         nm.map((_, pi) => {
           const v = r.scores[pi];
           if (!lauf) return v === undefined ? `<td class="v tie">·</td>` : `<td class="v ${cls(v)}">${sgn(v)}</td>`;
