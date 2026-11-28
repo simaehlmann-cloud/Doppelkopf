@@ -5,7 +5,7 @@
   const SK = window.SK;
   const QS = window.QS;
   const KL = window.KL;
-  const APP_VERSION = "3.2.0";
+  const APP_VERSION = "3.2.1";
   const LS_KEY = "kreuzdame.v2";
   const BK_KEY = "kreuzdame.sicherungen";
   const TRASH_DAYS = 30;
@@ -1692,7 +1692,7 @@
     const t = allTime("doppelkopf").find((x) => x.id === id), tSkat = allTime("skat").find((x) => x.id === id);
     const st = pc(p.color >= 0 ? p.color : 0);
     let h = `<main class="wrap"><section><button class="linkbtn" style="align-self:flex-start" data-act="back">← Zurück</button></section>
-      <section class="profil tint" style="${st}"><div class="pfoto">${p.foto ? `<img src="${p.foto}" alt="Profilbild von ${esc(p.name)}">` : `<span aria-hidden="true">${esc(p.name.slice(0, 1).toUpperCase())}</span>`}</div>
+      <section class="profil tint" style="${st}"><div class="pfoto">${p.foto ? `<button class="pfoto-btn" data-act="foto-gross" data-id="${esc(p.id)}" aria-label="Profilbild von ${esc(p.name)} groß anzeigen"><img src="${p.foto}" alt=""></button>` : `<span aria-hidden="true">${esc(p.name.slice(0, 1).toUpperCase())}</span>`}</div>
         <div style="min-width:0"><h2>${esc(p.name)}</h2>${p.nick ? `<p class="muted">„${esc(p.nick)}“</p>` : ""}</div></section>
       <section><div class="row"><label class="btn small" for="pf-file">${p.foto ? "Anderes Bild" : "Bild hinzufügen"}</label><input id="pf-file" type="file" accept="image/*" data-prof-foto="${esc(p.id)}" hidden>${p.foto ? `<button class="btn small" data-act="prof-foto-del" data-id="${esc(p.id)}">Bild entfernen</button>` : ""}</div>
         <p class="small muted">Foto aufnehmen oder aus der Galerie wählen. Es wird quadratisch zugeschnitten und verkleinert und bleibt nur auf diesem Gerät.</p></section>
@@ -1713,12 +1713,31 @@
     return h + `</main>`;
   }
   /** Bild quadratisch zuschneiden und auf 160 px verkleinern. */
+  /** Profilbild bildschirmfüllend zeigen. Tippen oder Escape schließt. */
+  function fotoGross(id) {
+    const p = DATA.players.find((x) => x.id === id);
+    if (!p || !p.foto) return;
+    const ov = document.createElement("div");
+    ov.className = "lightbox";
+    ov.setAttribute("role", "dialog");
+    ov.setAttribute("aria-modal", "true");
+    ov.setAttribute("aria-label", "Profilbild von " + p.name);
+    ov.innerHTML = `<button class="iconbtn lb-x" aria-label="Schließen">✕</button><img src="${p.foto}" alt="Profilbild von ${esc(p.name)}"><div class="lb-name">${esc(p.name)}${p.nick ? ` · „${esc(p.nick)}“` : ""}</div>`;
+    const close = () => { ov.remove(); document.removeEventListener("keydown", key); document.body.style.overflow = ""; };
+    const key = (e) => { if (e.key === "Escape") close(); };
+    ov.addEventListener("click", (e) => { e.stopPropagation(); close(); });
+    document.addEventListener("keydown", key);
+    document.body.style.overflow = "hidden";
+    document.body.appendChild(ov);
+    ov.querySelector(".lb-x").focus();
+  }
   function loadFoto(file, done) {
     const fr = new FileReader();
     fr.onload = () => {
       const img = new Image();
       img.onload = () => {
-        const N = 160, c = document.createElement("canvas");
+        // 320 px: scharf genug für die Großansicht, klein genug für die Sicherungen im Gerät
+        const N = 320, c = document.createElement("canvas");
         c.width = c.height = N;
         const k = Math.min(img.width, img.height);
         c.getContext("2d").drawImage(img, (img.width - k) / 2, (img.height - k) / 2, k, k, 0, 0, N, N);
@@ -2326,6 +2345,7 @@
         break;
       }
       case "back": if (history.length > 1) history.back(); else go("start"); break;
+      case "foto-gross": fotoGross(el.dataset.id); break;
       case "prof-foto-del": { const p = DATA.players.find((x) => x.id === el.dataset.id); if (p) { delete p.foto; save(); render(); toast("Bild entfernt"); } break; }
       case "player-del": DATA.players = DATA.players.filter((p) => p.id !== el.dataset.id); save(); render(); break;
       case "player-hide": case "player-unhide": {

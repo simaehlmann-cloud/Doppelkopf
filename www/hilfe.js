@@ -36,10 +36,10 @@
 
   <section id="h-doko"><h2>Doppelkopf in Kürze</h2>
     <details open><summary>Karten, Parteien und Ziel</summary>
-      <p>Vier spielen mit 48 Karten (zweimal jede Karte von Neun bis As; viele Runden spielen ohne Neunen mit 40 Karten). Wer eine Kreuz-Dame („die Alte“) hat, spielt <b>Re</b>, die anderen beiden spielen <b>Kontra</b>. Wer zu wem gehört, zeigt sich erst im Spiel. Hat einer beide Kreuz-Damen, kann er eine <b>Hochzeit</b> ansagen (der erste fremde Stich bestimmt den Partner) oder still ein Solo spielen.</p>
-      <p>Im Spiel sind 240 Augen: As 11, Zehn 10, König 4, Dame 3, Bube 2, Neun 0. Re gewinnt mit mindestens 121 Augen, Kontra mit 120.</p></details>
+      <p>Vier spielen mit 40 Karten, ohne Neunen: Jede Karte von Bube, Dame, König, Zehn und As gibt es in jeder Farbe zweimal. Jeder bekommt 10 Karten. Wer eine Kreuz-Dame („die Alte“) hat, spielt <b>Re</b>, die anderen beiden spielen <b>Kontra</b>. Wer zu wem gehört, zeigt sich erst im Spiel. Hat einer beide Kreuz-Damen, kann er eine <b>Hochzeit</b> ansagen (der erste fremde Stich bestimmt den Partner) oder still ein Solo spielen.</p>
+      <p>Im Spiel sind 240 Augen: As 11, Zehn 10, König 4, Dame 3, Bube 2. Re gewinnt mit mindestens 121 Augen, Kontra mit 120.</p></details>
     <details><summary>Trümpfe</summary>
-      <p>Von hoch nach niedrig: Herz-Zehn („Dulle“), die vier Damen (Kreuz, Pik, Herz, Karo), die vier Buben (Kreuz, Pik, Herz, Karo), dann Karo-As, Karo-Zehn, Karo-König, Karo-Neun. Liegen zwei gleiche Karten in einem Stich, gewinnt meist die erste (Hausregel: zweite Dulle sticht die erste).</p></details>
+      <p>Von hoch nach niedrig: Herz-Zehn („Dulle“), die vier Damen (Kreuz, Pik, Herz, Karo), die vier Buben (Kreuz, Pik, Herz, Karo), dann Karo-As, Karo-Zehn, Karo-König. Das sind 24 Trümpfe. Liegen zwei gleiche Karten in einem Stich, gewinnt die erste.</p></details>
     <details><summary>Ansagen</summary>
       <p>„Re“ bzw. „Kontra“ und danach „keine 90“, „keine 60“, „keine 30“, „schwarz“. Ansagen sind nur bis zu einem bestimmten Zeitpunkt erlaubt (meist bis zur zweiten Karte). Jede Ansage, die nicht erfüllt wird, kostet die ansagende Partei das Spiel.</p></details>
     <details><summary>Punkte (Tacken)</summary>
@@ -48,6 +48,14 @@
       <p>Ein Spieler spielt allein gegen drei: <b>Damensolo</b> und <b>Bubensolo</b> (nur Damen bzw. Buben sind Trumpf), <b>Farbsolo</b> (eine Farbe ist Trumpf statt Karo), <b>Fleischloser</b> (kein Trumpf). Der Solist bekommt bzw. zahlt den Spielwert von jedem Gegner, also dreifach.</p></details>
     <details><summary>Bockrunden</summary>
       <p>Nach besonderen Spielen (z. B. verlorenes Solo, Spiel mit 0 Punkten, Gegenansage oder eure eigenen Auslöser) folgt eine Bockrunde: so viele Spiele, wie Spieler am Tisch sitzen, und jedes zählt doppelt. Kommt während einer Bockrunde eine neue dazu, wird es Doppelbock (×4), wenn ihr das so eingestellt habt.</p></details>
+    <details><summary>Andere Varianten</summary>
+      <ul>
+        <li><b>Mit Neunen:</b> 48 Karten, jeder bekommt 12. Die Neun zählt 0 Augen, die Karo-Neun ist der niedrigste Trumpf (26 Trümpfe). Augen und Wertung bleiben gleich, die Spiele dauern nur länger.</li>
+        <li><b>Zweite Dulle sticht die erste:</b> Liegen beide Herz-Zehnen in einem Stich, gewinnt die zweite (oft außer im letzten Stich).</li>
+        <li><b>Schweinchen:</b> Wer beide Karo-Asse hat, darf sie zu den höchsten Trümpfen machen. Als eigener Faktor in den Regeln einstellbar.</li>
+        <li><b>Armut:</b> Wer höchstens drei Trümpfe hat, darf sie einem Partner geben, der dafür mitspielt.</li>
+        <li><b>Re und Kontra zählen:</b> Ohne Pflichtansage bringt jede Ansage (Re, Kontra) Extrapunkte. In der App über eigene Zusatztacken oder Faktoren abbildbar.</li>
+      </ul></details>
   </section>
 
   <section id="h-skat"><h2>Skat in Kürze</h2>
