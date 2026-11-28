@@ -21,7 +21,7 @@ Spiele eintragen, Bock mitzählen, am Ende sauber abrechnen. Läuft im Browser, 
 - **Spielerfarben:** jede Person hat eine feste, dezente Farbe (Kacheln im Stand, Eingabe, Spielblock, Abrechnung). Änderbar unter Einstellungen → Spieler.
 - **Laufender Stand im Spielblock** (wie auf der Papierliste) oder Einzelwerte, umschaltbar. Der Übertrag lässt sich im Stand und im Spielblock ausblenden; die Abrechnung rechnet ihn immer mit.
 - **Direkt eintragen:** dritte Spielart, Beträge pro Spieler in Tacken oder Euro, ohne Bock und Verdoppeln.
-- **Höchstbetrag pro Abend** (z. B. 5 €): niemand zahlt mehr, Gewinne werden anteilig gekürzt.
+- **Höchstbetrag pro Spiel oder pro Abend** (z. B. 5 €, Standard pro Spiel): niemand zahlt mehr, Gewinne werden anteilig gekürzt.
 - **Re oder Kontra** beim Normalspiel antippbar (freiwillig). Kontra tippt „Gegen die Alten“ automatisch an (abschaltbar). Statistik zeigt, wie oft Re und Kontra gewinnen.
 - **Bock-Leiste** im Kopf des Abends: ein Kästchen pro offenem Bockspiel (Gold = Bock, Orange = Doppelbock), Bockspiele im Spielblock farbig markiert.
 - **Schwarz-Knopf** beim Eintragen (Standard: Spielwert ×2, ohne Bock; beides einstellbar). Bei „Direkt eintragen“ gibt es den Schalter „Löst Bock aus“.

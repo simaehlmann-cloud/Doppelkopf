@@ -2,7 +2,7 @@
 (function () {
   "use strict";
   const DK = window.DK;
-  const APP_VERSION = "2.9.1";
+  const APP_VERSION = "2.10.0";
   const LS_KEY = "kreuzdame.v2";
   const BK_KEY = "kreuzdame.sicherungen";
   const TRASH_DAYS = 30;
@@ -628,6 +628,7 @@
       h += `<section><div class="sec-head"><h3>Letztes Spiel</h3><button class="linkbtn" data-act="edit-game" data-i="${gi}">Ändern</button></div>
         <div class="panel" style="display:flex;flex-direction:column;gap:6px"><div><b>${esc(gameTitle(g, nm))}</b>${g.kind === "direkt" ? "" : ` · <span class="num">${fmtN(r.base)} Tacken${r.mult !== 1 ? " × " + fmtN(r.mult) : ""}</span>`}</div>
         <div class="small muted">${(g.active || []).map((p) => `${esc(nm[p])} <span class="num ${cls(r.scores[p])}">${sgn(r.scores[p] || 0)}</span>`).join(" · ")}</div>
+        ${r.capped && r.capped.length ? `<div class="small" style="color:var(--gold);font-weight:600">Limit pro Spiel: ${r.capped.map((p) => esc(nm[p])).join(", ")} ${r.capped.length === 1 ? "gibt" : "geben"} nur ${euro(S.limitEuro * 100)} ab.</div>` : ""}
         ${r.triggers.length ? `<div class="small" style="color:var(--gold);font-weight:700">Bockrunde: ${esc(r.triggers.join(", "))}</div>` : ""}</div></section>`;
     }
     {
@@ -673,7 +674,7 @@
     }
     rp.results.forEach((r, i) => {
       const g = s.games[i];
-      h += `<tr data-act="edit-game" data-i="${i}" class="${r.roundEnd ? "roundend" : ""} ${r.level ? "bl" + Math.min(r.level, 3) : ""}"><td class="num muted">${i + 1}</td><td><div>${g.kind === "direkt" ? "Direkt" : `${g.kind === "solo" ? "Solo" : "Normal"} <span class="num">${fmtN(r.base)}</span>`}${r.mult !== 1 ? ` <span class="mult">×${fmtN(r.mult)}</span>` : ""}</div><div class="gtype">${[g.partei ? (g.partei === "re" ? "Re" : "Kontra") : "", g.schwarz ? "schwarz" : "", r.triggers.length ? "löst Bock aus" : g.kind === "solo" ? (g.soloWon ? "gewonnen" : "verloren") : ""].filter(Boolean).join(" · ")}</div></td>` +
+      h += `<tr data-act="edit-game" data-i="${i}" class="${r.roundEnd ? "roundend" : ""} ${r.level ? "bl" + Math.min(r.level, 3) : ""}"><td class="num muted">${i + 1}</td><td><div>${g.kind === "direkt" ? "Direkt" : `${g.kind === "solo" ? "Solo" : "Normal"} <span class="num">${fmtN(r.base)}</span>`}${r.mult !== 1 ? ` <span class="mult">×${fmtN(r.mult)}</span>` : ""}</div><div class="gtype">${[g.partei ? (g.partei === "re" ? "Re" : "Kontra") : "", g.schwarz ? "schwarz" : "", r.capped && r.capped.length ? "Limit" : "", r.triggers.length ? "löst Bock aus" : g.kind === "solo" ? (g.soloWon ? "gewonnen" : "verloren") : ""].filter(Boolean).join(" · ")}</div></td>` +
         nm.map((_, pi) => {
           const v = r.scores[pi];
           if (!lauf) return v === undefined ? `<td class="v tie">·</td>` : `<td class="v ${cls(v)}">${sgn(v)}</td>`;
@@ -720,7 +721,7 @@
     if (S.tackenCent) {
       const tr = DK.transfers(bal);
       h += `<section><h3>Wer zahlt wem?</h3>${tr.length ? `<div class="transfers">${tr.map(([a, b, x]) => `<div class="tr"><b class="pn" style="${pc(acols[a])}">${esc(nm[a])}</b><span class="muted">zahlt an</span><b class="pn" style="${pc(acols[b])}">${esc(nm[b])}</b><span class="amt">${euro(x)}</span></div>`).join("")}</div>` : `<p class="muted">Alle stehen auf null. Niemand muss zahlen.</p>`}
-        <p class="small muted">${fmtN(S.tackenCent)} Cent pro Tacken.${S.limitEuro ? ` Höchstbetrag ${euro(S.limitEuro * 100)} pro Abend.` : ""}</p>${capN.length ? `<p class="small" style="color:var(--gold);font-weight:600">Limit erreicht: ${capN.map((i) => esc(nm[i])).join(", ")} ${capN.length === 1 ? "zahlt" : "zahlen"} nur ${euro(S.limitEuro * 100)}. Die Gewinne sind anteilig gekürzt.</p>` : ""}</section>`;
+        <p class="small muted">${fmtN(S.tackenCent)} Cent pro Tacken.${S.limitEuro ? ` Höchstbetrag ${euro(S.limitEuro * 100)} pro ${S.limitModus === "spiel" ? "Spiel" : "Abend"}.` : ""}</p>${capN.length ? `<p class="small" style="color:var(--gold);font-weight:600">Limit erreicht: ${capN.map((i) => esc(nm[i])).join(", ")} ${capN.length === 1 ? "zahlt" : "zahlen"} nur ${euro(S.limitEuro * 100)}. Die Gewinne sind anteilig gekürzt.</p>` : ""}</section>`;
     }
     if (s.closed && !s.demo && (DATA.lastExport || 0) < (s.updated || 0)) {
       h += `<div class="banner"><span><b>Abend beendet.</b> Jetzt eine Sicherung speichern? Ein Tipp, dann z. B. per WhatsApp an dich selbst schicken.</span><button class="btn small" data-act="export">Sicherung speichern</button></div>`;
@@ -780,6 +781,7 @@
     soloModus: [["standard", "Solist ×3, jeder Gegner ×1"], ["doppelt", "Solo zählt doppelt (Spielwert ×2, dann ×3)"]],
     schreibweise: [["nullsumme", "Gewinner plus, Verlierer minus"], ["nurGewinner", "Nur Gewinner schreiben, Abrechnung gegen den Durchschnitt"]],
     bockModus: [["stapeln", "Überlagern: Bock auf Bock wird Doppelbock"], ["anhaengen", "Hinten anhängen: es bleibt beim einfachen Bock"]],
+    limitModus: [["spiel", "pro Spiel"], ["abend", "pro Abend"]],
     schwarzWertung: [["x2", "Spielwert ×2"], ["plus1", "+1 Tacken"], ["nichts", "Nichts extra"]],
     bockMax: [["1", "Bock"], ["2", "Doppelbock"], ["3", "Dreifachbock"], ["4", "Vierfachbock"]],
   };
@@ -812,7 +814,8 @@
     </section>
     <section class="sgroup"><header><h3>Tacken und Geld</h3></header>
       ${numf(scope, "tackenCent", S.tackenCent, "Cent pro Tacken", "0 schaltet die Umrechnung in Euro aus.")}
-      ${numf(scope, "limitEuro", S.limitEuro, "Höchstbetrag pro Abend (€)", "Niemand zahlt mehr. Die Gewinner bekommen dann anteilig weniger. 0 = kein Limit.")}
+      ${numf(scope, "limitEuro", S.limitEuro, "Höchstbetrag (€)", "Niemand zahlt mehr. Die Gewinner bekommen dann anteilig weniger. 0 = kein Limit.")}
+      ${sel(scope, "limitModus", S.limitModus, "Höchstbetrag gilt", "Pro Spiel: In keinem Spiel gibt jemand mehr ab. Pro Abend: Niemand zahlt am Ende mehr.")}
       ${sel(scope, "schreibweise", S.schreibweise, "Wie wird geschrieben?")}
       ${sel(scope, "soloModus", S.soloModus, "Wert eines Solos")}
       ${sw(scope, "aussetzerImSolo", S.aussetzerImSolo, "Aussetzer zahlt beim Solo mit", "Er zählt dann als weiterer Gegenspieler, der Solist bekommt bzw. zahlt das Vierfache.")}
@@ -1079,21 +1082,24 @@
       const t = S.bock ? DK.bockTriggers(Object.assign({}, g, { bockHand: [] }), S, r) : [];
       auto.textContent = t.length ? "Automatisch erkannt: " + t.join(", ") : "";
     }
+    const raw = Object.assign({}, r.scores);
+    DK.capGame(r, S, nm.length);
+    const capNote = r.capped.length ? `<div class="small" style="color:var(--gold);font-weight:600">Limit ${euro(S.limitEuro * 100)} pro Spiel: ${r.capped.map((p) => esc(nm[p])).join(", ")} ${r.capped.length === 1 ? "gibt" : "geben"} nur so viel ab, die Gewinne sind anteilig gekürzt.</div>` : "";
     if (g.kind === "direkt") {
-      const sum = Math.round(g.active.reduce((a, p) => a + (r.scores[p] || 0), 0) * 100) / 100;
+      const sum = Math.round(g.active.reduce((a, p) => a + (raw[p] || 0), 0) * 100) / 100;
       const se = $("#dv-sum");
       if (se) se.textContent = sum === 0 ? "Summe 0: passt." : `Achtung: Summe ${sgn(sum)} Tacken, sollte 0 sein. Speichern geht trotzdem.`;
     }
     if (probs.length) { el.innerHTML = `<div class="err">${esc(probs[0])}</div>`; return; }
     const cent = S.tackenCent;
     if (g.kind === "direkt") {
-      el.innerHTML = `<div class="small">${g.active.map((p) => `${esc(nm[p])} <b class="num ${cls(r.scores[p] || 0)}">${sgn(r.scores[p] || 0)}</b>${cent ? ` <span class="muted num">(${euro((r.scores[p] || 0) * cent)})</span>` : ""}`).join(" · ")}</div>`;
+      el.innerHTML = `<div class="small">${g.active.map((p) => `${esc(nm[p])} <b class="num ${cls(r.scores[p] || 0)}">${sgn(r.scores[p] || 0)}</b>${cent ? ` <span class="muted num">(${euro((r.scores[p] || 0) * cent)})</span>` : ""}`).join(" · ")}</div>${capNote}`;
       return;
     }
     const parts = r.parts.map((p) => `${p.label} ×${fmtN(p.mult)}`).join(" · ");
-    el.innerHTML = `<div class="big"><b>${fmtN(r.base)} Tacken${r.mult !== 1 ? ` × ${fmtN(r.mult)} = ${fmtN(r.value)}` : ""}</b>${cent ? `<span class="num small muted">${euro(Math.abs(r.value) * cent)} ${g.kind === "solo" ? "je Gegenspieler" : "je Spieler"}</span>` : ""}</div>
+    el.innerHTML = `<div class="big"><b>${fmtN(r.base)} Tacken${r.mult !== 1 ? ` × ${fmtN(r.mult)} = ${fmtN(r.value)}` : ""}</b>${cent ? `<span class="num small muted">${euro(Math.abs(r.value) * cent)} ${g.kind === "solo" ? "je Gegenspieler" : "je Spieler"}${r.capped.length ? " vor Limit" : ""}</span>` : ""}</div>
       ${parts ? `<div class="small muted">${esc(parts)}</div>` : ""}
-      <div class="small">${g.active.map((p) => `${esc(nm[p])} <b class="num ${cls(r.scores[p] || 0)}">${sgn(r.scores[p] || 0)}</b>`).join(" · ")}</div>`;
+      <div class="small">${g.active.map((p) => `${esc(nm[p])} <b class="num ${cls(r.scores[p] || 0)}">${sgn(r.scores[p] || 0)}</b>`).join(" · ")}</div>${capNote}`;
   }
   function saveGame() {
     const s = current();
