@@ -2,7 +2,7 @@
 (function () {
   "use strict";
   const DK = window.DK;
-  const APP_VERSION = "2.10.1";
+  const APP_VERSION = "2.11.0";
   const LS_KEY = "kreuzdame.v2";
   const BK_KEY = "kreuzdame.sicherungen";
   const TRASH_DAYS = 30;
@@ -787,6 +787,8 @@
     aussetzen: [["geber", "Der Geber (bei 6 Spielern: Geber und Gegenüber)"], ["manuell", "Bei jedem Spiel von Hand wählen"]],
     soloModus: [["standard", "Solist ×3, jeder Gegner ×1"], ["doppelt", "Solo zählt doppelt (Spielwert ×2, dann ×3)"]],
     schreibweise: [["nullsumme", "Gewinner plus, Verlierer minus"], ["nurGewinner", "Nur Gewinner schreiben, Abrechnung gegen den Durchschnitt"]],
+    bockGegenansage: [["kontra", "nur wenn Kontra gewinnt"], ["immer", "immer"], ["aus", "nie"]],
+    bockProSpiel: [["eine", "zusammen nur eine Bockrunde"], ["jeder", "je Auslöser eine Bockrunde"]],
     bockModus: [["stapeln", "Überlagern: Bock auf Bock wird Doppelbock"], ["anhaengen", "Hinten anhängen: es bleibt beim einfachen Bock"]],
     limitModus: [["spiel", "pro Spiel"], ["abend", "pro Abend"]],
     schwarzWertung: [["x2", "Spielwert ×2"], ["plus1", "+1 Tacken"], ["nichts", "Nichts extra"]],
@@ -845,9 +847,10 @@
       ${numf(scope, "bockMult", S.bockMult, "Faktor pro Bock-Stufe", "Üblich ist ×2: Bock ×2, Doppelbock ×4.")}
       ${sel(scope, "bockMax", S.bockMax, "Höchste Stufe")}
       ${sel(scope, "bockModus", S.bockModus, "Neue Bockrunde während einer Bockrunde")}
+      ${sel(scope, "bockProSpiel", S.bockProSpiel, "Mehrere Auslöser in einem Spiel", "Zum Beispiel Herz-Fehl geht durch und Solo verloren im selben Spiel.")}
       <div class="srule wide"><div class="txt"><b>Erkennt die App selbst</b></div></div>
       ${sw(scope, "bockAuto.soloVerloren", S.bockAuto.soloVerloren, DK.AUTO_TRIGGERS.soloVerloren)}
-      ${sw(scope, "bockAuto.gegenansage", S.bockAuto.gegenansage, DK.AUTO_TRIGGERS.gegenansage, "Wenn beim Eintragen mindestens einmal ×2 gedrückt wurde.")}
+      ${sel(scope, "bockGegenansage", S.bockGegenansage, "Gegenansage löst Bock aus", "Gegenansage heißt: beim Eintragen mindestens einmal ×2 gedrückt. „Kontra gewinnt“ greift, wenn der Kontra-Knopf gewählt ist.")}
       ${sw(scope, "bockAuto.nullTacken", S.bockAuto.nullTacken, DK.AUTO_TRIGGERS.nullTacken)}
       <div class="srule wide"><div class="txt"><b>Zum Antippen beim Eintragen</b><div class="hint">Eigene Auslöser, z. B. „Herz-Fehl geht durch“.</div></div></div>
       ${listEditor(scope, "bockEigene", S.bockEigene, null, null, "Auslöser hinzufügen")}

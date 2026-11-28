@@ -42,11 +42,39 @@ test("Standard: 10 Cent pro Tacken, keine vorgegebenen Faktoren", () => {
   assert.deepEqual(S().faktoren, []);
 });
 
-test("Gegenansage löst Bock aus, alter Auslöser-Name wird übernommen", () => {
-  const rp = DK.replay(session([normal({ dopplungen: 1 }), normal()]));
-  assert.deepEqual(rp.results[0].triggers, ["Gegenansage (mindestens ×2)"]);
+test("Gegenansage: Standard nur wenn Kontra gewinnt, alte Schalter werden übernommen", () => {
+  // Standard: Gegenansage ohne Partei oder mit Re-Sieg löst nichts aus
+  let rp = DK.replay(session([normal({ dopplungen: 1 }), normal({ dopplungen: 1, partei: "re" }), normal()]));
+  assert.deepEqual(rp.results[0].triggers, []);
+  assert.deepEqual(rp.results[1].triggers, []);
+  assert.equal(rp.results[2].level, 0);
+  // Kontra gewinnt mit Gegenansage: Bock
+  rp = DK.replay(session([normal({ dopplungen: 1, partei: "kontra" }), normal()]));
+  assert.deepEqual(rp.results[0].triggers, ["Gegenansage, Kontra gewinnt"]);
   assert.equal(rp.results[1].level, 1);
-  assert.equal(DK.normalizeSettings({ bockAuto: { reKontra: false } }).bockAuto.gegenansage, false);
+  // Kontra ohne Gegenansage: nichts
+  assert.deepEqual(DK.replay(session([normal({ partei: "kontra" })])).results[0].triggers, []);
+  // "immer" wie früher
+  rp = DK.replay(session([normal({ dopplungen: 1 }), normal()], undefined, { bockGegenansage: "immer" }));
+  assert.deepEqual(rp.results[0].triggers, ["Gegenansage"]);
+  // Migration: alter Schalter aus bleibt aus, an wird zum neuen Standard
+  assert.equal(DK.normalizeSettings({ bockAuto: { reKontra: false } }).bockGegenansage, "aus");
+  assert.equal(DK.normalizeSettings({ bockAuto: { gegenansage: false } }).bockGegenansage, "aus");
+  assert.equal(DK.normalizeSettings({ bockAuto: { gegenansage: true } }).bockGegenansage, "kontra");
+  assert.equal(DK.normalizeSettings({}).bockGegenansage, "kontra");
+  assert.equal(DK.replay(session([normal({ dopplungen: 1, partei: "kontra" })], undefined, { bockGegenansage: "aus" })).results[0].triggers.length, 0);
+});
+
+test("Mehrere Auslöser in einem Spiel: Standard nur eine Bockrunde", () => {
+  const g = () => ({ kind: "solo", soloist: 0, soloWon: false, tacken: 0, active: [0, 1, 2, 3], bockHand: ["herzfehl"] });
+  let rp = DK.replay(session([g(), normal(), normal(), normal(), normal()]));
+  assert.equal(rp.results[0].triggers.length, 3); // Solo verloren, 0 Tacken, Herz-Fehl
+  assert.equal(rp.results[0].bockRounds, 1);
+  assert.deepEqual(rp.results.slice(1).map((r) => r.level), [1, 1, 1, 1]);
+  assert.deepEqual(rp.next.queue, []);
+  rp = DK.replay(session([g(), normal()], undefined, { bockProSpiel: "jeder" }));
+  assert.equal(rp.results[0].bockRounds, 3);
+  assert.equal(rp.results[1].level, 2); // gedeckelt auf bockMax 2 (Doppelbock)
 });
 
 test("Solo gewonnen: Solist ×3, Gegner je −1", () => {
