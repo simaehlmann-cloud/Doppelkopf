@@ -65,7 +65,7 @@ In Xcode:
 
 **Kategorie:** Spiele → Karten (oder Dienstprogramme). **Altersfreigabe:** Fragebogen überall „Nein“ → 4+. Das Glücksspiel-Thema betrifft nur echte Geldeinsätze in der App, die es nicht gibt.
 
-**App-Datenschutz:** „Es werden keine Daten erhoben.“ Für die **Datenschutzrichtlinie** verlangt Apple eine URL. Dafür reicht eine kurze Seite, z. B. im GitHub-Repository, mit dem Satz: „Kreuzdame speichert alle Daten nur auf deinem Gerät und überträgt nichts.“
+**App-Datenschutz:** „Es werden keine Daten erhoben.“ Für die **Datenschutzrichtlinie** verlangt Apple eine URL: <https://simaehlmann-cloud.github.io/Doppelkopf/datenschutz.html>. Das Impressum liegt unter <https://simaehlmann-cloud.github.io/Doppelkopf/impressum.html> (z. B. als Support- bzw. Marketing-URL oder in der App-Beschreibung). Beide Seiten zeigt die App auch selbst unter Hilfe und Einstellungen.
 
 **Bildschirmfotos:** mindestens drei Bilder für das 6,9-Zoll-iPhone (1320 × 2868), z. B. Stand, Spielblock und Abrechnung. Am einfachsten im Simulator „iPhone 17 Pro Max“ mit *⌘S* aufnehmen.
 
