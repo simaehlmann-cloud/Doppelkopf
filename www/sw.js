@@ -1,5 +1,5 @@
 /* Kreuzdame – Offline-Unterstützung im Browser. Version erhöhen, wenn sich Dateien ändern. */
-const CACHE = "kreuzdame-v2.10.0";
+const CACHE = "kreuzdame-v2.10.1";
 const FILES = ["./", "index.html", "styles.css", "logic.js", "app.js", "manifest.webmanifest",
   "fonts/bricolage.woff2", "fonts/inter.woff2", "fonts/jetbrainsmono.woff2",
   "icons/icon-192.png", "icons/icon-512.png", "icons/apple-touch-icon.png"];
