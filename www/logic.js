@@ -494,6 +494,11 @@
     return S ? baseTacken(g, S) === 0 : !g.zusatzFrei && !Object.values(g.zusatz || {}).some((c) => c);
   }
 
+  /** Muss beim Normalspiel Re oder Kontra angetippt werden? Ja, wenn verdoppelt wurde und nur ein Kontra-Sieg Bock gibt. */
+  function parteiNoetig(g, S) {
+    return g.kind === "normal" && !!S.bock && S.bockGegenansage === "kontra" && dopplungen(g, S) > 0;
+  }
+
   /** Prüft ein Spiel. Leeres Tacken-Feld zählt als 0. S (Regeln) wird für das Nullspiel ohne Gewinner gebraucht. */
   function validateGame(g, nPlayers, S) {
     const p = [];
@@ -513,6 +518,8 @@
       const w = (g.winners || []).filter((x) => act.includes(x));
       // Nullspiel: ausdrücklich 0 Tacken und keine Zusatztacken, dann braucht es keine Gewinner
       if (w.length !== 2 && !(w.length === 0 && isNullspiel(g, S))) p.push(S ? "Tippe die zwei Gewinner an oder „Nullspiel“." : "Tippe die zwei Gewinner an.");
+      // Gegenansage: Ob Re oder Kontra gewonnen hat, entscheidet über die Bockrunde. Darum dann Pflicht.
+      if (w.length === 2 && S && parteiNoetig(g, S) && g.partei !== "re" && g.partei !== "kontra") p.push("Verdoppelt: Hat Re oder Kontra gewonnen? Davon hängt die Bockrunde ab.");
     }
     return p;
   }
@@ -525,7 +532,7 @@
 
   const api = {
     BOCK_NAMES, AUTO_TRIGGERS, uid, dopplungsStufen, dopplungen, defaultSettings, normalizeSettings, sitOut, validOrder, baseTacken, capBalances, capped, capGame, direktScores,
-    evalGame, bockTriggers, replay, balances, money, startValues, transfers, pflichtOffen, validateGame, isNullspiel, euro,
+    evalGame, bockTriggers, replay, balances, money, startValues, transfers, pflichtOffen, validateGame, isNullspiel, parteiNoetig, euro,
   };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   root.DK = api;

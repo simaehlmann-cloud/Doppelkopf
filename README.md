@@ -9,6 +9,20 @@ Spiele eintragen, Bock mitzählen, am Ende sauber abrechnen. Läuft im Browser, 
 - **Eigene Skat-Regeln** (getrennt von Doppelkopf): Skatliste mit oder ohne Seeger-Fabian (Werte einstellbar) oder „Alleinspieler kassiert von jedem“, Abrechnung per Differenz oder gegen den Durchschnitt, verloren doppelt oder einfach, Hand verloren einfach, Grand 24 oder 20, Kontra und Re, Ramsch, Bockrunden mit eigenen Auslösern, Cent pro Punkt, Höchstbetrag pro Abend.
 - **Hilfe:** Anleitung, Doppelkopf- und Skat-Regeln mit Spielwert-Tabelle. **Datenschutz** und **Impressum** in der App und als eigene Seiten (`www/datenschutz.html`, `www/impressum.html`).
 
+## Neu in 3.2.0
+
+- **Tacken zählen lassen** (Doppelkopf, freiwillig): keine 90/60/30 und Absagen antippen, die App setzt die Tacken.
+- **Solo-Art** (Damen, Buben, Fleischlos, Farbsolo, Stille Hochzeit) antippbar, Statistik „Soli nach Art“.
+- **Verlaufskurve** im Reiter Stand, Statistik mit bestem Abend und höchstem Spiel bzw. Solo, Skat-Spielarten.
+- **Skat:** Höchstbetrag pro Spiel (je Gegenspieler, Seeger-Fabian bleibt), Reizwert-Knöpfe, Ramschrunde statt Bockrunde (oder Ramschrunde mit Bock).
+- **Spielblock als Bild** teilen (Reiter Spiele und Abrechnung).
+
+## Neu in 3.1.1
+
+- **Gegenansage ohne Partei geht nicht mehr durch:** Wurde verdoppelt und gibt es Bock nur bei Kontra-Sieg, muss Re oder Kontra angetippt sein. Sonst ginge die Bockrunde unbemerkt verloren.
+- **Regeln Abend und Standard:** Wer in den Einstellungen eine Regel ändert, während ein Abend läuft, wird sofort gefragt, ob sie auch dort gelten soll. Im Kopf des Abends steht, wenn seine Regeln vom Standard abweichen.
+- **Rückgängig nach dem Speichern** eines Spiels.
+
 ## Was die App kann
 
 - **Spiel eintragen in drei Schritten:** Gewinner antippen (beim Solo: „Solo“, dann gewonnen oder verloren, dann den Solisten), Tacken eintragen, fertig.

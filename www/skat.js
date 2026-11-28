@@ -21,6 +21,8 @@
     eingepasst: "Eingepasst",
   };
   const MIN_SPIELER = 3, MAX_SPIELER = 7;
+  /** Übliche Reizwerte zum Antippen. */
+  const REIZWERTE = [18, 20, 22, 23, 24, 27, 30, 33, 35, 36, 40, 44, 45, 46, 48, 50, 54, 55, 59, 60, 63, 66, 70, 72];
 
   function defaultSettings() {
     return {
@@ -31,7 +33,8 @@
       wachHalten: true,
       // Geld
       centProPunkt: 1,
-      limitEuro: 0, // Höchstbetrag pro Abend (0 = kein Limit)
+      limitEuro: 0, // Höchstbetrag (0 = kein Limit)
+      limitModus: "abend", // abend | spiel – pro Spiel: je Gegenspieler höchstens das Limit
       zahlweise: "liste", // liste (nur der Alleinspieler schreibt) | kasse (Alleinspieler kassiert von jedem Gegner)
       abrechnung: "differenz", // differenz (jeder zahlt jedem die Differenz) | durchschnitt (gegen den Durchschnitt)
       aussetzerZahlen: true, // bei "kasse": Aussetzer zahlen und kassieren mit
@@ -58,6 +61,7 @@
       bockMult: 2,
       bockMax: 2,
       bockModus: "stapeln", // stapeln | anhaengen
+      bockArt: "bock", // bock (Spiele zählen mehr) | ramsch (Ramschrunde statt Bockrunde) | beides (Ramschrunde, Ramsch zählt mehr)
       bockProSpiel: "eine", // eine | jeder
       bockAuto: { kontra: true, grandHand: false, schneiderVerloren: false, eingepasst: false },
       bockEigene: [{ id: "spaltarsch", name: "60:60 (Spaltarsch)", on: true }],
@@ -85,6 +89,8 @@
     out.ramschWertung = oneOf(out.ramschWertung, ["augen", "fest"], "augen");
     out.bockModus = oneOf(out.bockModus, ["stapeln", "anhaengen"], "stapeln");
     out.bockProSpiel = oneOf(out.bockProSpiel, ["eine", "jeder"], "eine");
+    out.bockArt = oneOf(out.bockArt, ["bock", "ramsch", "beides"], "bock");
+    out.limitModus = oneOf(out.limitModus, ["abend", "spiel"], "abend");
     out.centProPunkt = num(out.centProPunkt, 0, 1000, d.centProPunkt);
     out.limitEuro = num(out.limitEuro, 0, 100000, 0);
     out.verlorenFaktor = Number(out.verlorenFaktor) === 1 ? 1 : 2;
@@ -99,7 +105,6 @@
     out.notiz = typeof out.notiz === "string" ? out.notiz.slice(0, 2000) : "";
     // Gleiche Namen wie bei Doppelkopf, damit Stand, Spielblock und Abrechnung beides anzeigen können
     out.tackenCent = out.centProPunkt;
-    out.limitModus = "abend";
     return out;
   }
 
@@ -238,6 +243,7 @@
     const d = g.declarer;
     for (const p of active) scores[p] = 0;
     let sf = null;
+    const sfScores = {};
     if (kasse) {
       let opp = active.filter((p) => p !== d);
       if (S.aussetzerZahlen && sitting && sitting.length) opp = opp.concat(sitting);
@@ -247,15 +253,16 @@
       if (S.seegerFabian) {
         sf = sw.won ? S.sfGewonnen : -S.sfVerloren;
         scores[d] = (sw.won ? value : -value) + sf;
+        sfScores[d] = sf;
         if (!sw.won) {
           const nAll = n || active.length;
           const bonus = nAll <= 3 ? S.sfGegner3 : S.sfGegner4;
           const others = nAll <= 3 ? active.filter((p) => p !== d) : Array.from({ length: nAll }, (_, i) => i).filter((p) => p !== d);
-          for (const p of others) scores[p] = (scores[p] || 0) + bonus;
+          for (const p of others) { scores[p] = (scores[p] || 0) + bonus; sfScores[p] = bonus; }
         }
       } else scores[d] = sw.won ? value : -value;
     }
-    return { kind: "spiel", base: sw.wert, mult, value, parts, scores, declarer: d, won: sw.won, ueberreizt: sw.ueberreizt, teile: sw.teile, grund: sw.grund, stufen: sw.stufen, sf };
+    return { kind: "spiel", base: sw.wert, mult, value, parts, scores, sfScores, declarer: d, won: sw.won, ueberreizt: sw.ueberreizt, teile: sw.teile, grund: sw.grund, stufen: sw.stufen, sf };
   }
 
   /** Welche Bock-Auslöser hat dieses Spiel? Liefert Namen. */
@@ -339,15 +346,19 @@
       const raw = g.kind === "eingepasst" ? 0 : queue.length ? queue.shift() : 0;
       const counts = g.kind === "spiel" || g.kind === "ramsch";
       const level = S.bock && counts ? Math.min(raw, S.bockMax) : 0;
+      // Ramschrunde statt Bockrunde: Das Spiel ist ein Ramschspiel, zählt aber nur bei „beides“ mehr
+      const ramschRunde = S.bock && S.bockArt !== "bock" && g.kind !== "eingepasst" && raw > 0;
+      const multLevel = S.bockArt === "ramsch" ? 0 : S.bockArt === "beides" && g.kind !== "ramsch" ? 0 : level;
       const sitting = session.players.map((_, i) => i).filter((i) => !(g.active || []).includes(i));
-      const r = evalGame(g, S, level, sitting, n);
-      r.level = level;
+      const r = evalGame(g, S, multLevel, sitting, n);
+      r.level = multLevel;
+      r.ramschRunde = ramschRunde;
       r.dealer = dealer;
       r.sitting = sitting;
       r.round = Math.floor(adv / n) + 1;
       r.inRound = (adv % n) + 1;
       r.triggers = S.bock ? bockTriggers(g, S, r) : [];
-      r.capped = [];
+      capGame(r, S);
       r.bockRounds = S.bock ? (S.bockProSpiel === "jeder" ? r.triggers.length : Math.min(1, r.triggers.length)) : 0;
       for (let k = 0; k < r.bockRounds; k++) addBockRound(queue, n, S);
       dealer = order[(order.indexOf(dealer) + 1) % n];
@@ -375,13 +386,36 @@
         order: order.slice(),
         round,
         inRound: (adv % n) + 1,
-        level: S.bock ? Math.min(queue[0] || 0, S.bockMax) : 0,
+        level: S.bock && S.bockArt !== "ramsch" ? Math.min(queue[0] || 0, S.bockMax) : 0,
+        ramschRunde: S.bock && S.bockArt !== "bock" && (queue[0] || 0) > 0,
         queue: S.bock ? queue.map((x) => Math.min(x, S.bockMax)) : [],
         gamesLeftInRound: n - (adv % n),
         lastRound: planned > 0 && round === planned,
         plannedDone: planned > 0 && round > planned,
       },
     };
+  }
+
+  /**
+   * Höchstbetrag pro Spiel: Ein Gegenspieler zahlt oder bekommt in einem Spiel höchstens das Limit.
+   * Gekürzt wird der Spielwert; die festen Seeger-Fabian-Punkte bleiben. Setzt r.capped, r.uncapped, r.capFactor.
+   */
+  function capGame(r, S) {
+    r.capped = [];
+    const cent = Number(S.centProPunkt) || 0, L = Number(S.limitEuro) || 0;
+    if (!L || !cent || S.limitModus !== "spiel" || r.direkt) return;
+    const Lp = (L * 100) / cent, v = Math.abs(Number(r.value) || 0);
+    if (v <= Lp + 1e-9) return;
+    const f = Lp / v, sf = r.sfScores || {};
+    r.uncapped = Object.assign({}, r.scores);
+    for (const p of Object.keys(r.scores)) {
+      const fix = sf[p] || 0;
+      r.scores[p] = Math.round(((r.scores[p] - fix) * f + fix) * 100) / 100;
+    }
+    r.capFactor = f;
+    // Wer zahlt: bei Gewinn (oder Durchmarsch) die anderen, sonst der Alleinspieler bzw. der Ramsch-Verlierer
+    const keys = Object.keys(r.scores).map(Number), d = r.declarer;
+    r.capped = r.won ? keys.filter((p) => p !== d) : keys.includes(d) ? [d] : [];
   }
 
   /** Geld in Cent je Spieler ohne Limit. */
@@ -404,11 +438,11 @@
   }
   function money(rp) {
     const b = roundCents(balances(rp.totals, rp.S, rp.start.cents));
-    return DK.capBalances(b, rp.S);
+    return rp.S.limitModus === "spiel" ? b : DK.capBalances(b, rp.S);
   }
   function capped(rp) {
     const L = Math.round((Number(rp.S.limitEuro) || 0) * 100);
-    if (!L) return [];
+    if (!L || rp.S.limitModus === "spiel") return [];
     return balances(rp.totals, rp.S, rp.start.cents).map((v, i) => (Math.round(v) < -L ? i : -1)).filter((i) => i >= 0);
   }
 
@@ -423,7 +457,7 @@
     }
     if (g.kind === "eingepasst") return p;
     if (g.kind === "ramsch") {
-      if (!S.ramsch) p.push("Ramsch ist in den Regeln ausgeschaltet.");
+      if (!S.ramsch && !(S.bock && S.bockArt !== "bock")) p.push("Ramsch ist in den Regeln ausgeschaltet.");
       if (act.includes(g.durchmarsch)) return p;
       if (!act.includes(g.verlierer)) p.push("Wer hat den Ramsch verloren (die meisten Augen)?");
       if (S.ramschWertung === "augen") {
@@ -458,9 +492,9 @@
   }
 
   const api = {
-    GRUND, TYP_NAMES, NULL_WERTE, BOCK_NAMES, AUTO_TRIGGERS, MIN_SPIELER, MAX_SPIELER,
+    GRUND, TYP_NAMES, NULL_WERTE, REIZWERTE, BOCK_NAMES, AUTO_TRIGGERS, MIN_SPIELER, MAX_SPIELER,
     defaultSettings, normalizeSettings, tableFor, sitOut, spielwert, evalGame, bockTriggers, replay,
-    balances, money, capped, startValues, validateGame, gameName,
+    balances, money, capped, capGame, startValues, validateGame, gameName,
   };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   root.SK = api;
