@@ -2,7 +2,7 @@
 (function () {
   "use strict";
   const DK = window.DK;
-  const APP_VERSION = "2.8.0";
+  const APP_VERSION = "2.9.0";
   const LS_KEY = "kreuzdame.v2";
   const BK_KEY = "kreuzdame.sicherungen";
   const TRASH_DAYS = 30;
@@ -21,6 +21,11 @@
   function normalize(d) {
     const out = Object.assign(emptyData(), d || {});
     out.players = Array.isArray(out.players) ? out.players.filter((p) => p && p.id && p.name) : [];
+    for (const p of out.players) {
+      if (typeof p.foto !== "string" || !p.foto.startsWith("data:image/")) delete p.foto;
+      p.nick = typeof p.nick === "string" ? p.nick.slice(0, 30) : "";
+      p.info = typeof p.info === "string" ? p.info.slice(0, 500) : "";
+    }
     for (const p of out.players) if (!(p.color >= 0 && p.color < NCOL)) p.color = freeColor(out.players.filter((x) => x !== p && x.color >= 0).map((x) => x.color));
     out.defaults = DK.normalizeSettings(out.defaults);
     out.sessions = out.sessions && typeof out.sessions === "object" ? out.sessions : {};
@@ -71,6 +76,16 @@
     return tableColors(neu.players.map((n) => { const p = DATA.players.find((x) => x.name.toLowerCase() === n.toLowerCase()); return p && p.color >= 0 ? p.color : -1; }));
   }
   const pc = (c) => `--pc:var(--pc${c});--pi:var(--pi${c})`;
+  /** Rundes Profilbild oder „+“ als Knopf zum Profil. */
+  function avatar(id, cls, link) {
+    const p = DATA.players.find((x) => x.id === id);
+    if (!p) return "";
+    const inner = p.foto ? `<img src="${p.foto}" alt="">` : `<span aria-hidden="true">+</span>`;
+    const st = pc(p.color >= 0 ? p.color : 0);
+    return link === false
+      ? (p.foto ? `<span class="av ${cls || ""}" style="${st}">${inner}</span>` : "")
+      : `<a class="av ${cls || ""} ${p.foto ? "" : "leer"}" style="${st}" href="#spieler-${esc(p.id)}" aria-label="Profil von ${esc(p.name)}">${inner}</a>`;
+  }
 
   function ensurePlayer(d, name, color) {
     const n = String(name).trim();
@@ -208,6 +223,7 @@
   function parseHash() {
     const h = (location.hash || "").replace(/^#/, "");
     if (h.startsWith("abend-")) { route = "abend"; routeArg = h.slice(6); }
+    else if (h.startsWith("spieler-")) { route = "spieler"; routeArg = h.slice(8); }
     else if (["start", "neu", "einstellungen", "statistik"].includes(h)) { route = h; routeArg = null; }
     else { route = "start"; routeArg = null; }
   }
@@ -235,6 +251,7 @@
     if (route === "neu") app.innerHTML = viewNeu();
     else if (route === "einstellungen") app.innerHTML = viewEinstellungen();
     else if (route === "statistik") app.innerHTML = viewStatistik();
+    else if (route === "spieler") app.innerHTML = viewSpieler(routeArg);
     else if (route === "abend") { const s = current(); app.innerHTML = s ? viewAbend(s) : viewMissing(); }
     else app.innerHTML = viewStart();
     renderSheet();
@@ -463,7 +480,7 @@
     h += `</section>`;
     if (top.length) {
       h += `<section><div class="sec-head"><h2>Ewige Tabelle</h2><a class="linkbtn" href="#statistik">Alle Zahlen</a></div><div class="leader">` +
-        top.map((p, i) => `<div class="lcard tint" style="${pc(Math.max(0, playerColor(p.id)))}"><span class="rank">${i + 1}.</span><span class="nm">${esc(p.name)}</span><span class="pt ${cls(p.cents)}">${euro(p.cents)}</span><span class="small muted">${p.abende} ${plural(p.abende, "Abend", "Abende")} · ${p.games ? Math.round((p.won / p.games) * 100) : 0} % gewonnen</span></div>`).join("") + `</div></section>`;
+        top.map((p, i) => `<div class="lcard tint" style="${pc(Math.max(0, playerColor(p.id)))}"><span class="rank">${i + 1}.</span><span class="nm">${avatar(p.id, "sm")}${esc(p.name)}</span><span class="pt ${cls(p.cents)}">${euro(p.cents)}</span><span class="small muted">${p.abende} ${plural(p.abende, "Abend", "Abende")} · ${p.games ? Math.round((p.won / p.games) * 100) : 0} % gewonnen</span></div>`).join("") + `</div></section>`;
     }
     h += `<section><h2>Eure Regeln</h2><div class="panel" style="display:flex;flex-direction:column;gap:10px"><p class="muted">${esc(rulesSummary(DATA.defaults))}</p><div><a class="btn small" href="#einstellungen">Regeln anpassen</a></div></div></section>`;
     h += `<section><div class="teaser"><span class="suit" aria-hidden="true">♠</span><div><h3>Skat kommt später dazu</h3><p class="muted small">Eure Spieler und Abende bleiben dabei erhalten.</p></div></div></section></main>`;
@@ -601,7 +618,7 @@
     if (!s.closed && nx.plannedDone) h += `<div class="banner"><span><b>Geplante Runden geschafft.</b> Zeit für die Abrechnung.</span><button class="btn small" data-act="close">Abend beenden</button></div>`;
     h += `<section><div class="board">` + order.map((i) => {
       const out = !s.closed && nx.sitting && nx.sitting.includes(i);
-      return `<div class="pcard tint ${out ? "out" : ""} ${i === leader ? "lead" : ""}" style="${pc(cols[i])}"><span class="nm"><span>${esc(nm[i])}</span>${i === leader ? `<span class="crown" title="Führt">♣</span>` : ""}${!s.closed && S.showDealer && nx.dealer === i ? `<span class="badge geber">Geber</span>` : ""}${out && nx.dealer !== i ? `<span class="badge">setzt aus</span>` : ""}</span>
+      return `<div class="pcard tint ${out ? "out" : ""} ${i === leader ? "lead" : ""}" style="${pc(cols[i])}"><span class="nm">${avatar(s.playerIds[i], "sm")}<span>${esc(nm[i])}</span>${i === leader ? `<span class="crown" title="Führt">♣</span>` : ""}${!s.closed && S.showDealer && nx.dealer === i ? `<span class="badge geber">Geber</span>` : ""}${out && nx.dealer !== i ? `<span class="badge">setzt aus</span>` : ""}</span>
         <span class="pt ${cls(tot[i])}">${sgn(tot[i])}</span>${S.tackenCent ? `<span class="eur">${euro(bal[i])}</span>` : ""}</div>`;
     }).join("") + `</div>${sh.hide ? `<p class="small muted">Nur dieser Abend. Der Übertrag ist ausgeblendet, zählt in der Abrechnung aber mit.</p>` : ""}</section>`;
     if (!s.games.length) {
@@ -650,7 +667,7 @@
     if (!s.games.length && !rp.start.any) return `<div class="empty"><h3>Noch keine Spiele</h3><p class="muted">Hier entsteht der Spielblock: jede Zeile ein Spiel, jede Spalte ein Spieler.</p></div>`;
     const sh = shown(s, rp), lauf = DATA.view.block !== "einzel";
     let h = `<section><div class="row" style="justify-content:space-between;gap:10px"><div class="seg" role="group" aria-label="Anzeige im Spielblock" style="flex:1 1 220px"><button data-act="block-view" data-v="laufend" aria-pressed="${lauf}">Laufender Stand</button><button data-act="block-view" data-v="einzel" aria-pressed="${!lauf}">Einzelwerte</button></div>${rp.start.any ? `<label class="chk"><input type="checkbox" data-act="start-toggle" ${s.hideStart ? "" : "checked"}> Übertrag zeigen</label>` : ""}</div>
-      <p class="small muted">Tippe auf ein Spiel, um es zu ändern oder zu löschen. Ein dicker Strich trennt die Runden.</p><div class="pad"><table><thead><tr><th>#</th><th>Spiel</th>${nm.map((p, i) => `<th class="pth" style="${pc(scols[i])}">${esc(p)}</th>`).join("")}</tr></thead><tbody>`;
+      <p class="small muted">Tippe auf ein Spiel, um es zu ändern oder zu löschen. Ein dicker Strich trennt die Runden.</p><div class="pad"><table><thead><tr><th>#</th><th>Spiel</th>${nm.map((p, i) => `<th class="pth" style="${pc(scols[i])}">${avatar(s.playerIds[i], "xs", false)}${esc(p)}</th>`).join("")}</tr></thead><tbody>`;
     if (rp.start.any && !sh.hide) {
       h += `<tr class="roundend"><td class="num muted">–</td><td><div>Übertrag</div><div class="gtype">${rp.start.unit === "euro" ? "in Euro" : "frühere Abende"}</div></td>${rp.start.values.map((v) => `<td class="v ${cls(v)}">${fmtVal(v, rp.start.unit)}</td>`).join("")}</tr>`;
     }
@@ -836,7 +853,7 @@
     return `<main class="wrap"><section><h2>Einstellungen</h2><p class="muted">Diese Regeln gelten für jeden neuen Abend. Einen laufenden Abend änderst du in seinem Reiter „Regeln“.</p></section>
       ${settingsForm(DATA.defaults, "default")}
       <section class="sgroup"><header><h3>Spieler</h3><p class="small muted">Umbenennen ändert den Namen in allen Abenden und in der Statistik. Tippe auf den Farbpunkt, um die Farbe eines Spielers zu wechseln.</p></header>
-        <div class="srule wide"><div class="listed">${DATA.players.length ? DATA.players.map((p) => `<div class="lrow noval" style="grid-template-columns:auto 1fr auto"><button class="swatch" style="${pc(p.color)}" data-act="player-color" data-id="${esc(p.id)}" aria-label="Farbe von ${esc(p.name)}: ${COLOR_NAMES[p.color]}. Tippen für die nächste Farbe" title="${COLOR_NAMES[p.color]}"></button><input class="input" aria-label="Name von ${esc(p.name)}" data-player="${esc(p.id)}" value="${esc(p.name)}" maxlength="24"><button class="iconbtn" data-act="player-del" data-id="${esc(p.id)}" aria-label="${esc(p.name)} löschen" ${playerInUse(p.id) ? "disabled title=\"Spielt in einem Abend mit\"" : ""}>✕</button></div>`).join("") : `<p class="small muted">Noch keine Spieler. Sie kommen beim ersten Abend dazu.</p>`}</div></div>
+        <div class="srule wide"><div class="listed">${DATA.players.length ? DATA.players.map((p) => `<div class="lrow noval" style="grid-template-columns:auto auto 1fr auto">${avatar(p.id, "sm")}<button class="swatch" style="${pc(p.color)}" data-act="player-color" data-id="${esc(p.id)}" aria-label="Farbe von ${esc(p.name)}: ${COLOR_NAMES[p.color]}. Tippen für die nächste Farbe" title="${COLOR_NAMES[p.color]}"></button><input class="input" aria-label="Name von ${esc(p.name)}" data-player="${esc(p.id)}" value="${esc(p.name)}" maxlength="24"><button class="iconbtn" data-act="player-del" data-id="${esc(p.id)}" aria-label="${esc(p.name)} löschen" ${playerInUse(p.id) ? "disabled title=\"Spielt in einem Abend mit\"" : ""}>✕</button></div>`).join("") : `<p class="small muted">Noch keine Spieler. Sie kommen beim ersten Abend dazu.</p>`}</div></div>
       </section>
       <section class="sgroup"><header><h3>Sicherung</h3><p class="small muted">Die Daten liegen nur auf diesem Gerät. Die App legt automatisch Sicherungen an, aber die liegen am selben Ort. Gegen Handyverlust oder gelöschte Browserdaten hilft nur eine Sicherungsdatei, z. B. in Google Drive, iCloud oder per WhatsApp an dich selbst.</p>
         <p class="small"><b>Letzte Sicherungsdatei:</b> ${DATA.lastExport ? agoText(Math.floor((Date.now() - DATA.lastExport) / 86400000)) + " (" + fmtDate(DATA.lastExport) + ")" : "noch nie"}${persistInfo ? ` · <b>Dauerhafter Speicher:</b> ${persistInfo}` : ""}</p></header>
@@ -874,6 +891,48 @@
       <div class="pad"><table><thead><tr><th>Spieler</th><th></th><th>Geld</th><th>Tacken</th><th>Abende</th><th>Spiele</th><th>Gewonnen</th><th>Soli</th></tr></thead><tbody>` +
       t.map((p) => `<tr><td><b>${esc(p.name)}</b></td><td></td><td class="v ${cls(p.cents)}">${euro(p.cents)}</td><td class="v ${cls(p.pts)}">${sgn(p.pts)}</td><td class="v">${p.abende}</td><td class="v">${p.games}</td><td class="v">${p.games ? Math.round((p.won / p.games) * 100) : 0} %</td><td class="v">${p.solosWon} / ${p.solos}</td></tr>`).join("") +
       `</tbody></table></div>${(() => { const rk = reKontra(Object.values(DATA.sessions).filter((x) => !x.demo)); const n = rk.re + rk.kontra; return n ? `<p class="small muted" style="margin-top:10px">Re gegen Kontra (wo angetippt): Re gewann <b>${rk.re}</b> ${plural(rk.re, "Mal", "Mal")} (${Math.round((rk.re / n) * 100)} %), Kontra <b>${rk.kontra}</b> ${plural(rk.kontra, "Mal", "Mal")} (${Math.round((rk.kontra / n) * 100)} %).</p>` : ""; })()}</section></main>`;
+  }
+
+  /* ---------- Spielerprofil ---------- */
+  function viewSpieler(id) {
+    const p = DATA.players.find((x) => x.id === id);
+    if (!p) return `<main class="wrap"><div class="empty"><h2>Diesen Spieler gibt es nicht mehr</h2><a class="btn primary" href="#start">Zur Startseite</a></div></main>`;
+    const t = allTime().find((x) => x.id === id);
+    const st = pc(p.color >= 0 ? p.color : 0);
+    let h = `<main class="wrap"><section><button class="linkbtn" style="align-self:flex-start" data-act="back">← Zurück</button></section>
+      <section class="profil tint" style="${st}"><div class="pfoto">${p.foto ? `<img src="${p.foto}" alt="Profilbild von ${esc(p.name)}">` : `<span aria-hidden="true">${esc(p.name.slice(0, 1).toUpperCase())}</span>`}</div>
+        <div style="min-width:0"><h2>${esc(p.name)}</h2>${p.nick ? `<p class="muted">„${esc(p.nick)}“</p>` : ""}</div></section>
+      <section><div class="row"><label class="btn small" for="pf-file">${p.foto ? "Anderes Bild" : "Bild hinzufügen"}</label><input id="pf-file" type="file" accept="image/*" data-prof-foto="${esc(p.id)}" hidden>${p.foto ? `<button class="btn small" data-act="prof-foto-del" data-id="${esc(p.id)}">Bild entfernen</button>` : ""}</div>
+        <p class="small muted">Foto aufnehmen oder aus der Galerie wählen. Es wird quadratisch zugeschnitten und verkleinert und bleibt nur auf diesem Gerät.</p></section>
+      <section><div class="field"><label class="label" for="pf-nick">Spitzname</label><input class="input" id="pf-nick" data-prof="nick" data-id="${esc(p.id)}" maxlength="30" value="${esc(p.nick || "")}" autocomplete="off"></div>
+        <div class="field"><label class="label" for="pf-info">Infos</label><textarea class="input" id="pf-info" data-prof="info" data-id="${esc(p.id)}" maxlength="500" style="font-family:var(--f-body);min-height:90px" placeholder="z. B. spielt gern Damensolo">${esc(p.info || "")}</textarea></div></section>`;
+    if (t && t.games) {
+      h += `<section><h3>Über alle Abende</h3><div class="pstats">
+        <div><b class="${cls(t.cents)}">${euro(t.cents)}</b><span>Geld</span></div>
+        <div><b>${t.abende}</b><span>${plural(t.abende, "Abend", "Abende")}</span></div>
+        <div><b>${t.games}</b><span>Spiele</span></div>
+        <div><b>${Math.round((t.won / t.games) * 100)} %</b><span>gewonnen</span></div>
+        <div><b>${t.solosWon} / ${t.solos}</b><span>Soli gewonnen</span></div>
+        <div><b class="${cls(t.pts)}">${sgn(t.pts)}</b><span>Tacken</span></div></div><p class="small muted">Beispielabende zählen nicht mit.</p></section>`;
+    } else h += `<section><p class="muted">Noch keine Spiele. Die Zahlen erscheinen nach dem ersten Abend.</p></section>`;
+    return h + `</main>`;
+  }
+  /** Bild quadratisch zuschneiden und auf 160 px verkleinern. */
+  function loadFoto(file, done) {
+    const fr = new FileReader();
+    fr.onload = () => {
+      const img = new Image();
+      img.onload = () => {
+        const N = 160, c = document.createElement("canvas");
+        c.width = c.height = N;
+        const k = Math.min(img.width, img.height);
+        c.getContext("2d").drawImage(img, (img.width - k) / 2, (img.height - k) / 2, k, k, 0, 0, N, N);
+        done(c.toDataURL("image/jpeg", 0.8));
+      };
+      img.onerror = () => toast("Das Bild konnte nicht gelesen werden.");
+      img.src = String(fr.result);
+    };
+    fr.readAsDataURL(file);
   }
 
   /* ---------- Spiel eintragen ---------- */
@@ -1175,6 +1234,8 @@
         }
         break;
       }
+      case "back": if (history.length > 1) history.back(); else go("start"); break;
+      case "prof-foto-del": { const p = DATA.players.find((x) => x.id === el.dataset.id); if (p) { delete p.foto; save(); render(); toast("Bild entfernt"); } break; }
       case "player-del": DATA.players = DATA.players.filter((p) => p.id !== el.dataset.id); save(); render(); break;
       case "export": exportFile(); break;
       case "trash-restore": restoreFromTrash(el.dataset.id); break;
@@ -1223,6 +1284,7 @@
   document.addEventListener("input", (e) => {
     const el = e.target;
     if (el.dataset.neu) { neu[el.dataset.neu] = el.value; return; }
+    if (el.dataset.prof) { const p = DATA.players.find((x) => x.id === el.dataset.id); if (p) { p[el.dataset.prof] = el.value; save(); } return; }
     if (el.dataset.sv) {
       const i = +el.dataset.i;
       let unit, vals, n;
@@ -1246,6 +1308,11 @@
       return;
     }
     if (el.dataset.d === "pflicht") { draft.pflicht = el.checked; updatePreview(); return; }
+    if (el.dataset.profFoto && el.files && el.files[0]) {
+      const p = DATA.players.find((x) => x.id === el.dataset.profFoto);
+      if (p) loadFoto(el.files[0], (url) => { p.foto = url; save(); render(); toast("Bild gespeichert"); });
+      return;
+    }
     if (el.dataset.d === "dbock") { draft.dbock = el.checked; updatePreview(); return; }
     if (el.dataset.player) {
       const p = DATA.players.find((x) => x.id === el.dataset.player);
