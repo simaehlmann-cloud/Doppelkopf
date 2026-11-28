@@ -27,6 +27,7 @@ Spiele eintragen, Bock mitzählen, am Ende sauber abrechnen. Läuft im Browser, 
 - **Schwarz-Knopf** beim Eintragen (Standard: Spielwert ×2, ohne Bock; beides einstellbar). Bei „Direkt eintragen“ gibt es den Schalter „Löst Bock aus“.
 - **Spielerprofile:** rundes „+“ bzw. Foto am Namen öffnet das Profil mit Bild (Kamera/Galerie, verkleinert), Spitzname, Infos und persönlichen Zahlen.
 - **Spielerpool:** gespeicherte Spieler mit Foto zum Antippen beim neuen Abend. Wer schon mitgespielt hat, lässt sich aus dem Pool nehmen und zurückholen (alte Abende und Statistik bleiben), neue Spieler ohne Abend lassen sich löschen.
+- **Feste Kopfzeilen:** Reiter und die Zeile mit den Spielernamen im Spielblock bleiben beim Scrollen stehen.
 - **Korrekturen:** jedes Spiel ändern oder löschen, mit „Rückgängig“. Alles wird sofort neu gerechnet.
 - **Pflichtsolo**, geplante Rundenzahl mit Ansage der letzten Runde, ewige Tabelle und Statistik.
 - Bildschirm bleibt an, solange ein Abend läuft. Funktioniert offline. Automatische Sicherungen und Sicherungsdatei.
@@ -60,7 +61,7 @@ GitHub baut bei jedem Hochladen automatisch eine APK:
 
 1. Im Repository auf **Actions** → **Android-APK bauen** → den neuesten Lauf öffnen.
 2. Unten bei **Artifacts** „Kreuzdame-APK“ herunterladen und entpacken.
-3. Die `.apk` aufs Handy schicken und öffnen. Android fragt einmal, ob Apps aus dieser Quelle installiert werden dürfen.
+3. Die `.apk` aufs Handy schicken und öffnen. Android fragt einmal, ob Apps aus dieser Quelle installiert werden dürfen. Alle Test-APKs haben denselben Schlüssel, neue Versionen lassen sich darum einfach drüber installieren.
 
 Wer einen Versions-Tag hochlädt (z. B. `v2.0.0`), bekommt die APK zusätzlich unter **Releases**.
 
@@ -69,12 +70,9 @@ Android Studio öffnen (`npm run android`), dann *Build → Generate Signed App 
 
 ## iPhone (App Store)
 
-Dafür braucht es einen Mac mit Xcode und ein Apple-Entwicklerkonto (99 € im Jahr).
+Dafür braucht es einen Mac mit Xcode 27 und ein Apple-Entwicklerkonto (99 € im Jahr). Die Schritt-für-Schritt-Anleitung samt Texten für den Store-Eintrag steht in [docs/APP-STORE.md](docs/APP-STORE.md). Kurz: `npm ci`, `npm run sync`, `npm run ios`, in Xcode Team wählen, *Product → Archive*, hochladen.
 
-1. Repository auf den Mac klonen, dann `npm ci` und `npx cap sync ios`.
-2. `npm run ios` öffnet das Projekt in Xcode.
-3. Unter *Signing & Capabilities* das eigene Team wählen. Mit angeschlossenem iPhone kann man direkt testen.
-4. *Product → Archive* und über den Organizer zu App Store Connect hochladen.
+Bei Änderungen am iOS-Projekt baut GitHub es automatisch mit dem neuesten Xcode („iOS-Projekt prüfen“).
 
 ## Entwickeln
 

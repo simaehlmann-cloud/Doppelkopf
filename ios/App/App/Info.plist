@@ -22,6 +22,12 @@
 	<string>$(MARKETING_VERSION)</string>
 	<key>CFBundleVersion</key>
 	<string>$(CURRENT_PROJECT_VERSION)</string>
+	<key>ITSAppUsesNonExemptEncryption</key>
+	<false/>
+	<key>NSCameraUsageDescription</key>
+	<string>Kreuzdame nutzt die Kamera nur, wenn du ein Profilbild für einen Spieler aufnimmst. Das Bild bleibt auf deinem Gerät.</string>
+	<key>NSPhotoLibraryUsageDescription</key>
+	<string>Kreuzdame braucht Zugriff auf deine Fotos nur, wenn du ein Profilbild für einen Spieler auswählst. Das Bild bleibt auf deinem Gerät.</string>
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
 	<key>UIApplicationSceneManifest</key>
@@ -49,7 +55,7 @@
 	<string>Main</string>
 	<key>UIRequiredDeviceCapabilities</key>
 	<array>
-		<string>armv7</string>
+		<string>arm64</string>
 	</array>
 	<key>UISupportedInterfaceOrientations</key>
 	<array>

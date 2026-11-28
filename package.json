@@ -1,16 +1,17 @@
 {
   "name": "kreuzdame",
-  "version": "2.13.0",
+  "version": "2.14.0",
   "private": true,
   "description": "Kreuzdame – der Doppelkopf-Block für Browser, Android und iPhone",
   "license": "UNLICENSED",
   "scripts": {
     "test": "node --test test/*.test.js",
     "start": "npx --yes http-server www -p 8080 -c-1",
-    "sync": "npx cap sync",
+    "sync": "node scripts/app-version.js && npx cap sync",
     "android": "npx cap open android",
     "ios": "npx cap open ios",
-    "assets": "npx capacitor-assets generate --android --ios --iconBackgroundColor '#0e342d' --iconBackgroundColorDark '#0a2924' --splashBackgroundColor '#0e342d' --splashBackgroundColorDark '#0a2924'"
+    "assets": "npx capacitor-assets generate --android --ios --iconBackgroundColor '#0e342d' --iconBackgroundColorDark '#0a2924' --splashBackgroundColor '#0e342d' --splashBackgroundColorDark '#0a2924'",
+    "version:ios": "node scripts/app-version.js"
   },
   "dependencies": {
     "@capacitor-community/keep-awake": "8.0.1",

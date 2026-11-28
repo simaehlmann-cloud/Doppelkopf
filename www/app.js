@@ -2,7 +2,7 @@
 (function () {
   "use strict";
   const DK = window.DK;
-  const APP_VERSION = "2.13.0";
+  const APP_VERSION = "2.14.0";
   const LS_KEY = "kreuzdame.v2";
   const BK_KEY = "kreuzdame.sicherungen";
   const TRASH_DAYS = 30;
@@ -22,7 +22,7 @@
     const out = Object.assign(emptyData(), d || {});
     out.players = Array.isArray(out.players) ? out.players.filter((p) => p && p.id && p.name) : [];
     for (const p of out.players) {
-      if (typeof p.foto !== "string" || !p.foto.startsWith("data:image/")) delete p.foto;
+      if (typeof p.foto !== "string" || !/^data:image\/(jpeg|png|webp|gif);base64,[A-Za-z0-9+/]+=*$/.test(p.foto)) delete p.foto;
       p.nick = typeof p.nick === "string" ? p.nick.slice(0, 30) : "";
       p.info = typeof p.info === "string" ? p.info.slice(0, 500) : "";
       if (p.hidden !== true) delete p.hidden; // aus dem Spielerpool genommen (alte Abende bleiben)
@@ -113,7 +113,10 @@
       if (raw) {
         DATA = normalize(JSON.parse(raw));
         migrateKontraAlten(raw);
-      } else DATA.migr = ["kontraAlten"];
+      } else {
+        DATA.migr = ["kontraAlten"];
+        if (isNative) nativeRestorePending = true;
+      }
     } catch (e) {
       DATA = emptyData();
       toast("Gespeicherte Daten konnten nicht gelesen werden. Unter Einstellungen → Sicherung findest du ältere Stände.");
@@ -176,6 +179,33 @@
       snapshot();
     }
   }
+  /**
+   * iOS darf den Webspeicher der App bei Platzmangel leeren. Ist er beim Start leer, holt die App
+   * den Stand aus der Sicherungsdatei im App-Ordner zurück. Bis das geprüft ist, wird die Datei nicht überschrieben.
+   */
+  let nativeRestorePending = false;
+  async function nativeRestore() {
+    const fs = plugin("Filesystem");
+    if (!nativeRestorePending || !fs) { nativeRestorePending = false; return; }
+    try {
+      const r = await fs.readFile({ path: "kreuzdame-sicherung.json", directory: "DATA", encoding: "utf8" });
+      const text = typeof r.data === "string" ? r.data : "";
+      const v = JSON.parse(text);
+      const had = Object.keys(DATA.sessions).length || DATA.players.length;
+      if (!had && v && v.sessions && (Object.keys(v.sessions).length || (v.players || []).length)) {
+        DATA = normalize(v);
+        nativeRestorePending = false;
+        migrateKontraAlten(text);
+        save({ snapshot: true });
+        render();
+        toast("Eure Daten wurden aus der Sicherungsdatei der App wiederhergestellt.");
+        return;
+      }
+    } catch (e) {
+      /* keine Sicherungsdatei: neue Installation */
+    }
+    nativeRestorePending = false;
+  }
   /** Automatische Sicherung: die letzten 10 Stände im Gerät, in der App zusätzlich als Datei. */
   function snapshot() {
     const json = JSON.stringify(DATA);
@@ -192,7 +222,7 @@
       /* Sicherung im Gerät überspringen */
     }
     const fs = plugin("Filesystem");
-    if (isNative && fs) {
+    if (isNative && fs && !nativeRestorePending) {
       fs.writeFile({ path: "kreuzdame-sicherung.json", data: json, directory: "DATA", encoding: "utf8" }).catch(() => {});
     }
   }
@@ -297,7 +327,26 @@
     else app.innerHTML = viewStart();
     renderSheet();
     updateWakeLock();
+    measureBars();
   }
+  /** Höhe der festen Leisten als CSS-Variablen, damit Reiter und Tabellenköpfe darunter andocken. */
+  function measureBars() {
+    const root = document.documentElement.style;
+    const top = $(".top"), tb = $(".tabbar");
+    if (top) root.setProperty("--toph", top.offsetHeight + "px");
+    root.setProperty("--tabh", tb ? tb.offsetHeight + "px" : "0px");
+    // Lange Tabellen scrollen in sich. Sie dürfen nur so hoch sein, dass ihr Kopf auch ganz unten
+    // auf der Seite noch unter den festen Leisten sichtbar bleibt.
+    const bars = (top ? top.offsetHeight : 0) + (tb ? tb.offsetHeight : 0);
+    document.querySelectorAll(".pad.scrolly").forEach((el) => {
+      el.style.maxHeight = "";
+      const below = document.documentElement.scrollHeight - (el.getBoundingClientRect().bottom + window.scrollY);
+      el.style.maxHeight = Math.max(240, window.innerHeight - bars - Math.max(0, below) - 12) + "px";
+      const ges = el.querySelector("tr.gesamt");
+      el.style.setProperty("--gesh", (ges ? ges.offsetHeight : 0) + "px");
+    });
+  }
+  window.addEventListener("resize", measureBars);
   function viewMissing() {
     return `<main class="wrap"><div class="empty"><h2>Diesen Abend gibt es nicht mehr</h2><p class="muted">Vielleicht wurde er gelöscht.</p><a class="btn primary" href="#start">Zur Startseite</a></div></main>`;
   }
@@ -490,6 +539,7 @@
     return Object.values(m).sort((a, b) => b.cents - a.cents || b.pts - a.pts);
   }
 
+  let showAllSessions = false;
   function viewStart() {
     const ss = sortedSessions();
     const open = ss.find((s) => !s.closed && !s.demo);
@@ -506,7 +556,7 @@
     if (!ss.length) {
       h += `<div class="empty"><h3>Noch kein Abend eingetragen</h3><p class="muted">Leg einen Abend an, wählt eure Regeln, und los geht’s. Oder schau dir zuerst einen Beispielabend an.</p><div class="row"><a class="btn primary" href="#neu">Ersten Abend anlegen</a><button class="btn" data-act="demo">Beispielabend ansehen</button></div></div>`;
     } else {
-      h += `<div class="sessions">` + ss.slice(0, 15).map((s) => {
+      h += `<div class="sessions">` + (showAllSessions ? ss : ss.slice(0, 15)).map((s) => {
         const d = new Date(s.created);
         const rp = DK.replay(s);
         const nm = names(s);
@@ -517,6 +567,7 @@
         <div class="who">${s.games.length} ${plural(s.games.length, "Spiel", "Spiele")} · ${nm.map(esc).join(", ")}</div></div>
         <div class="num small ${cls(lead ? lead[0] : 0)}">${lead && s.games.length ? esc(nm[lead[1]]) + " " + sgn(lead[0]) : ""}</div></a>`;
       }).join("") + `</div>`;
+      if (ss.length > 15 && !showAllSessions) h += `<button class="btn small" style="align-self:flex-start" data-act="show-all">Alle ${ss.length} Abende anzeigen</button>`;
     }
     h += `</section>`;
     if (top.length) {
@@ -628,7 +679,7 @@
       if (n > 4) h += `<span class="st">Setzt aus <b>${nx.sitting ? nx.sitting.map((i) => esc(nm[i])).join(", ") : "von Hand wählen"}</b></span>`;
       if (nx.level) h += `<span class="st bock">Nächstes Spiel <b>${DK.BOCK_NAMES[nx.level]} ×${fmtN(Math.pow(S.bockMult, nx.level))}</b></span>`;
     }
-    h += `</div>${!s.closed ? bockBar(S, nx.queue) : ""}<div class="tabs" role="tablist">` +
+    h += `</div>${!s.closed ? bockBar(S, nx.queue) : ""}</div></div><div class="tabbar"><div class="wrap"><div class="tabs" role="tablist">` +
       [["stand", "Stand"], ["spiele", `Spiele (${s.games.length})`], ["abrechnung", "Abrechnung"], ["regeln", "Regeln"]]
         .map(([k, l]) => `<button role="tab" data-act="tab" data-tab="${k}" aria-selected="${tab === k}">${l}</button>`).join("") +
       `</div></div></div><main class="wrap">`;
@@ -717,7 +768,7 @@
     if (!s.games.length && !rp.start.any) return `<div class="empty"><h3>Noch keine Spiele</h3><p class="muted">Hier entsteht der Spielblock: jede Zeile ein Spiel, jede Spalte ein Spieler.</p></div>`;
     const sh = shown(s, rp), lauf = DATA.view.block !== "einzel";
     let h = `<section><div class="row" style="justify-content:space-between;gap:10px"><div class="seg" role="group" aria-label="Anzeige im Spielblock" style="flex:1 1 220px"><button data-act="block-view" data-v="laufend" aria-pressed="${lauf}">Laufender Stand</button><button data-act="block-view" data-v="einzel" aria-pressed="${!lauf}">Einzelwerte</button></div>${rp.start.any ? `<label class="chk"><input type="checkbox" data-act="start-toggle" ${s.hideStart ? "" : "checked"}> Übertrag zeigen</label>` : ""}</div>
-      <p class="small muted">Tippe auf ein Spiel, um es zu ändern oder zu löschen. Ein dicker Strich trennt die Runden.</p><div class="pad"><table><thead><tr><th>#</th><th>Spiel</th>${nm.map((p, i) => `<th class="pth" style="${pc(scols[i])}">${avatar(s.playerIds[i], "xs", false)}${esc(p)}</th>`).join("")}</tr></thead><tbody>`;
+      <p class="small muted">Tippe auf ein Spiel, um es zu ändern oder zu löschen. Ein dicker Strich trennt die Runden.</p><div class="pad scrolly stickycols"><table><thead><tr><th>#</th><th>Spiel</th>${nm.map((p, i) => `<th class="pth" style="${pc(scols[i])}">${avatar(s.playerIds[i], "xs", false)}${esc(p)}</th>`).join("")}</tr></thead><tbody>`;
     if (rp.start.any && !sh.hide) {
       h += `<tr class="roundend"><td class="num muted">–</td><td><div>Übertrag</div><div class="gtype">${rp.start.unit === "euro" ? "in Euro" : "frühere Abende"}</div></td>${rp.start.values.map((v) => `<td class="v ${cls(v)}">${fmtVal(v, rp.start.unit)}</td>`).join("")}</tr>`;
     }
@@ -731,7 +782,7 @@
           return `<td class="v run"><b class="${cls(c)}">${sgn(c)}</b><small class="${v === undefined ? "muted" : cls(v)}">${v === undefined ? "setzt aus" : sgn(v)}</small></td>`;
         }).join("") + `</tr>`;
     });
-    h += `<tr><td></td><td><b>${lauf ? "Stand" : "Summe"}</b></td>${sh.totals.map((v) => `<td class="sum ${cls(v)}">${sgn(v)}</td>`).join("")}</tr>`;
+    h += `<tr class="sumrow"><td></td><td><b>${lauf ? "Stand" : "Summe"}</b></td>${sh.totals.map((v) => `<td class="sum ${cls(v)}">${sgn(v)}</td>`).join("")}</tr>`;
     if (rp.S.tackenCent) {
       const ges = DK.money(rp), cap = DK.capped(rp);
       h += `<tr class="gesamt"><td></td><td><b>Gesamt €</b>${sh.hide ? `<div class="gtype">inkl. Übertrag</div>` : ""}</td>${ges.map((v, i) => `<td class="sum ${cls(v)}">${v > 0 ? "+" : ""}${euro(v).replace(" €", "")}${cap.includes(i) ? `<small class="muted">Limit</small>` : ""}</td>`).join("")}</tr>`;
@@ -762,7 +813,7 @@
       }
     });
     const rk = reKontra([s]);
-    let h = `<section><h3>Punkte und Geld</h3><div class="pad"><table><thead><tr><th>Spieler</th><th></th><th>Tacken</th>${S.tackenCent ? "<th>Betrag</th>" : ""}<th>Gewonnen</th><th>Soli</th></tr></thead><tbody>`;
+    let h = `<section><h3>Punkte und Geld</h3><div class="pad scrolly"><table><thead><tr><th>Spieler</th><th></th><th>Tacken</th>${S.tackenCent ? "<th>Betrag</th>" : ""}<th>Gewonnen</th><th>Soli</th></tr></thead><tbody>`;
     nm.map((_, i) => i).sort((a, b) => bal[b] - bal[a]).forEach((i) => {
       h += `<tr><td><span class="pn" style="${pc(acols[i])}">${esc(nm[i])}</span></td><td></td><td class="v ${cls(rp.totals[i])}">${sgn(rp.totals[i])}</td>${S.tackenCent ? `<td class="v ${cls(bal[i])}">${euro(bal[i])}</td>` : ""}<td class="v">${stat[i].w} / ${stat[i].g}</td><td class="v">${stat[i].sw} / ${stat[i].so}</td></tr>`;
     });
@@ -928,7 +979,8 @@
       <p class="small muted">Kreuzdame ${APP_VERSION}${isNative ? " · App" : " · Browser"}</p></main>`;
   }
   function playerInUse(id) {
-    return Object.values(DATA.sessions).some((s) => s.playerIds.includes(id));
+    return Object.values(DATA.sessions).some((s) => s.playerIds.includes(id)) ||
+      DATA.trash.some((t) => t.type === "session" && t.session && (t.session.playerIds || []).includes(id));
   }
   function scopeSettings(scope) {
     if (scope === "abend") { const s = current(); return s ? s.settings : null; }
@@ -950,7 +1002,7 @@
     const t = allTime();
     if (!t.length) return `<main class="wrap"><section><h2>Statistik</h2><div class="empty"><p class="muted">Sobald ihr einen Abend gespielt habt, steht hier, wer über alle Abende vorne liegt. Beispielabende zählen nicht mit.</p><a class="btn primary" href="#neu">Abend anlegen</a></div></section></main>`;
     return `<main class="wrap"><section><h2>Statistik über alle Abende</h2><p class="small muted">Beispielabende zählen nicht mit.</p>
-      <div class="pad"><table><thead><tr><th>Spieler</th><th></th><th>Geld</th><th>Tacken</th><th>Abende</th><th>Spiele</th><th>Gewonnen</th><th>Soli</th></tr></thead><tbody>` +
+      <div class="pad scrolly"><table><thead><tr><th>Spieler</th><th></th><th>Geld</th><th>Tacken</th><th>Abende</th><th>Spiele</th><th>Gewonnen</th><th>Soli</th></tr></thead><tbody>` +
       t.map((p) => `<tr><td><b>${esc(p.name)}</b></td><td></td><td class="v ${cls(p.cents)}">${euro(p.cents)}</td><td class="v ${cls(p.pts)}">${sgn(p.pts)}</td><td class="v">${p.abende}</td><td class="v">${p.games}</td><td class="v">${p.games ? Math.round((p.won / p.games) * 100) : 0} %</td><td class="v">${p.solosWon} / ${p.solos}</td></tr>`).join("") +
       `</tbody></table></div>${(() => { const rk = reKontra(Object.values(DATA.sessions).filter((x) => !x.demo)); const n = rk.re + rk.kontra; return n ? `<p class="small muted" style="margin-top:10px">Re gegen Kontra (wo angetippt): Re gewann <b>${rk.re}</b> ${plural(rk.re, "Mal", "Mal")} (${Math.round((rk.re / n) * 100)} %), Kontra <b>${rk.kontra}</b> ${plural(rk.kontra, "Mal", "Mal")} (${Math.round((rk.kontra / n) * 100)} %).</p>` : ""; })()}</section></main>`;
   }
@@ -1224,6 +1276,7 @@
     const d = draft;
     switch (a) {
       case "demo": makeDemo(); break;
+      case "show-all": showAllSessions = true; render(); break;
       case "neu-add": addPlayer(el.dataset.name); render(); break;
       case "neu-del": { const i = +el.dataset.i; neu.players.splice(i, 1); if (neu.startDealer === i) neu.startDealer = 0; else if (neu.startDealer > i) neu.startDealer--; render(); break; }
       case "neu-up": { const i = +el.dataset.i; if (i > 0) { [neu.players[i - 1], neu.players[i]] = [neu.players[i], neu.players[i - 1]]; if (neu.startDealer === i) neu.startDealer = i - 1; else if (neu.startDealer === i - 1) neu.startDealer = i; } render(); break; }
@@ -1263,7 +1316,7 @@
           toast("Abend gelöscht (liegt 30 Tage im Papierkorb)", { label: "Rückgängig", run: () => restoreFromTrash(tid) });
         } else { armed = "del-session"; render(); }
         break;
-      case "bock-add": s.bockExtra.push({ afterGame: s.games.length - 1 }); save(); render(); toast("Bockrunde hinzugefügt"); break;
+      case "bock-add": s.bockExtra.push({ afterGame: s.games.length - 1 }); s.updated = Date.now(); save(); render(); toast("Bockrunde hinzugefügt"); break;
       case "bock-del": {
         const e = { afterGame: s.games.length - 1, minus: true };
         s.bockExtra.push(e); s.updated = Date.now(); save(); render();
@@ -1475,4 +1528,5 @@
   parseHash();
   render();
   requestPersist();
+  nativeRestore();
 })();
