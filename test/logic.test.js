@@ -187,7 +187,7 @@ test("Eingabe-Prüfung", () => {
   assert.equal(DK.validateGame(normal(), 4).length, 0);
   assert.ok(DK.validateGame(normal({ winners: [0] }), 4).length);
   assert.ok(DK.validateGame(solo({ soloWon: undefined }), 4).length);
-  assert.ok(DK.validateGame(normal({ tacken: "" }), 4).length);
+  assert.deepEqual(DK.validateGame(normal({ tacken: "" }), 4), []); // leeres Feld zählt seit 2.14.1 als 0;
 });
 
 test("Euro-Format", () => {
@@ -367,4 +367,26 @@ test("Höchstbetrag pro Spiel: jedes Spiel einzeln gedeckelt, Standard ist pro S
 test("Kontra tippt „Gegen die Alten“ standardmäßig nicht mehr an", () => {
   assert.equal(DK.normalizeSettings({}).kontraAlten, false);
   assert.equal(DK.normalizeSettings({ kontraAlten: true }).kontraAlten, true);
+});
+
+test("Nullspiel: leeres Feld zählt als 0, ohne Gewinner nur bei ausdrücklich 0", () => {
+  const S = DK.normalizeSettings({});
+  const base = { kind: "normal", active: [0, 1, 2, 3], zusatz: {}, zusatzFrei: 0 };
+  // zwei Gewinner, leeres Feld: speicherbar
+  assert.deepEqual(DK.validateGame(Object.assign({}, base, { winners: [0, 1], tacken: "" }), 4, S), []);
+  // keine Gewinner, leeres Feld: nicht speicherbar (sonst wäre ein leeres Formular sofort ein Spiel)
+  assert.equal(DK.validateGame(Object.assign({}, base, { winners: [], tacken: "" }), 4, S).length, 1);
+  // keine Gewinner, ausdrücklich 0: Nullspiel
+  const n0 = Object.assign({}, base, { winners: [], tacken: 0 });
+  assert.deepEqual(DK.validateGame(n0, 4, S), []);
+  assert.equal(DK.isNullspiel(n0, S), true);
+  // mit Zusatztacken ist es kein Nullspiel mehr
+  assert.equal(DK.validateGame(Object.assign({}, base, { winners: [], tacken: 0, zusatzFrei: 1 }), 4, S).length, 1);
+  // nur ein Gewinner bleibt ein Fehler
+  assert.equal(DK.validateGame(Object.assign({}, base, { winners: [0], tacken: 0 }), 4, S).length, 1);
+  // Wertung: alle 0 (kein −0), Bock wird ausgelöst
+  const rp = DK.replay(session([n0]));
+  assert.ok(Object.values(rp.results[0].scores).every((v) => Object.is(v, 0)));
+  assert.ok(rp.results[0].triggers.length >= 1);
+  assert.deepEqual(rp.totals, [0, 0, 0, 0]);
 });

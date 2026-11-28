@@ -210,7 +210,7 @@
       const winners = g.winners || [];
       for (const p of active) {
         const won = winners.includes(p);
-        scores[p] = nurGewinner ? (won ? value : 0) : won ? value : -value;
+        scores[p] = (nurGewinner ? (won ? value : 0) : won ? value : -value) || 0;
       }
     }
     return { base, mult, value, parts, scores, solo };
@@ -488,7 +488,14 @@
   }
 
   /** Prüft eine Eingabe. Liefert eine Liste verständlicher Probleme. */
-  function validateGame(g, nPlayers) {
+  /** Ausdrücklich als 0 eingetragenes Spiel ohne Zusatztacken (ohne S: nur das Tacken-Feld). */
+  function isNullspiel(g, S) {
+    if (g.kind === "direkt" || g.tacken == null || String(g.tacken).trim() === "" || Number(g.tacken) !== 0) return false;
+    return S ? baseTacken(g, S) === 0 : !g.zusatzFrei && !Object.values(g.zusatz || {}).some((c) => c);
+  }
+
+  /** Prüft ein Spiel. Leeres Tacken-Feld zählt als 0. S (Regeln) wird für das Nullspiel ohne Gewinner gebraucht. */
+  function validateGame(g, nPlayers, S) {
     const p = [];
     const act = g.active || [];
     if (act.length !== 4) p.push(`Wähle genau 4 Spieler am Tisch (gerade ${act.length}).`);
@@ -497,14 +504,16 @@
       if (!vals.some((v) => v !== 0)) p.push("Trage mindestens einen Betrag ein.");
       return p;
     }
+    const t = g.tacken == null ? "" : String(g.tacken).trim();
+    if (t !== "" && !isFinite(Number(t))) p.push("Trage die Tacken als Zahl ein.");
     if (g.kind === "solo") {
       if (typeof g.soloWon !== "boolean") p.push("Hat der Solist gewonnen oder verloren?");
       if (!act.includes(g.soloist)) p.push("Wer hat das Solo gespielt?");
     } else {
       const w = (g.winners || []).filter((x) => act.includes(x));
-      if (w.length !== 2) p.push("Tippe die zwei Gewinner an.");
+      // Nullspiel: ausdrücklich 0 Tacken und keine Zusatztacken, dann braucht es keine Gewinner
+      if (w.length !== 2 && !(w.length === 0 && isNullspiel(g, S))) p.push(S ? "Tippe die zwei Gewinner an oder „Nullspiel“." : "Tippe die zwei Gewinner an.");
     }
-    if (!isFinite(Number(g.tacken)) || String(g.tacken).trim() === "") p.push("Trage die Tacken ein.");
     return p;
   }
 
@@ -516,7 +525,7 @@
 
   const api = {
     BOCK_NAMES, AUTO_TRIGGERS, uid, dopplungsStufen, dopplungen, defaultSettings, normalizeSettings, sitOut, validOrder, baseTacken, capBalances, capped, capGame, direktScores,
-    evalGame, bockTriggers, replay, balances, money, startValues, transfers, pflichtOffen, validateGame, euro,
+    evalGame, bockTriggers, replay, balances, money, startValues, transfers, pflichtOffen, validateGame, isNullspiel, euro,
   };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   root.DK = api;

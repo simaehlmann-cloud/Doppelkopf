@@ -2,7 +2,7 @@
 (function () {
   "use strict";
   const DK = window.DK;
-  const APP_VERSION = "2.14.0";
+  const APP_VERSION = "2.14.1";
   const LS_KEY = "kreuzdame.v2";
   const BK_KEY = "kreuzdame.sicherungen";
   const TRASH_DAYS = 30;
@@ -760,6 +760,7 @@
   function gameTitle(g, nm) {
     if (g.kind === "direkt") return `Direkt eingetragen${g.unit === "euro" ? " (in Euro)" : ""}`;
     if (g.kind === "solo") return `Solo ${nm[g.soloist] || "?"} ${g.soloWon ? "gewonnen" : "verloren"}${g.pflicht ? " (Pflicht)" : ""}`;
+    if (!(g.winners || []).length) return "Nullspiel ohne Gewinner";
     return "Gewinner: " + (g.winners || []).map((p) => nm[p]).join(" & ") + (g.partei ? ` (${g.partei === "re" ? "Re" : "Kontra"})` : "");
   }
 
@@ -774,7 +775,7 @@
     }
     rp.results.forEach((r, i) => {
       const g = s.games[i];
-      h += `<tr data-act="edit-game" data-i="${i}" class="${r.roundEnd ? "roundend" : ""} ${r.level ? "bl" + Math.min(r.level, 3) : ""}"><td class="num muted">${i + 1}</td><td><div>${g.kind === "direkt" ? "Direkt" : `${g.kind === "solo" ? "Solo" : "Normal"} <span class="num">${fmtN(r.base)}</span>`}${r.mult !== 1 ? ` <span class="mult">×${fmtN(r.mult)}</span>` : ""}</div><div class="gtype">${[g.partei ? (g.partei === "re" ? "Re" : "Kontra") : "", g.schwarz ? "schwarz" : "", r.capped && r.capped.length ? "Limit" : "", r.triggers.length ? "löst Bock aus" : g.kind === "solo" ? (g.soloWon ? "gewonnen" : "verloren") : ""].filter(Boolean).join(" · ")}</div></td>` +
+      h += `<tr data-act="edit-game" data-i="${i}" class="${r.roundEnd ? "roundend" : ""} ${r.level ? "bl" + Math.min(r.level, 3) : ""}"><td class="num muted">${i + 1}</td><td><div>${g.kind === "direkt" ? "Direkt" : `${g.kind === "solo" ? "Solo" : r.base === 0 ? "Nullspiel" : "Normal"} <span class="num">${fmtN(r.base)}</span>`}${r.mult !== 1 ? ` <span class="mult">×${fmtN(r.mult)}</span>` : ""}</div><div class="gtype">${[g.partei ? (g.partei === "re" ? "Re" : "Kontra") : "", g.schwarz ? "schwarz" : "", r.capped && r.capped.length ? "Limit" : "", r.triggers.length ? "löst Bock aus" : g.kind === "solo" ? (g.soloWon ? "gewonnen" : "verloren") : ""].filter(Boolean).join(" · ")}</div></td>` +
         nm.map((_, pi) => {
           const v = r.scores[pi];
           if (!lauf) return v === undefined ? `<td class="v tie">·</td>` : `<td class="v ${cls(v)}">${sgn(v)}</td>`;
@@ -1094,7 +1095,7 @@
     }
     delete g.dvals; delete g.dunit; delete g.altenAuto; delete g.dbock;
     if (!g.schwarz) delete g.schwarz;
-    if (g.kind !== "normal" || !g.partei) delete g.partei;
+    if (g.kind !== "normal" || !g.partei || !(g.winners || []).length) delete g.partei;
     g.tacken = String(g.tacken).trim() === "" ? "" : Math.round(Number(String(g.tacken).replace(",", ".")) || 0);
     if (g.kind === "solo") { delete g.winners; } else { delete g.soloist; delete g.soloWon; g.pflicht = false; }
     for (const k of Object.keys(g.zusatz)) if (!g.zusatz[k]) delete g.zusatz[k];
@@ -1138,7 +1139,7 @@
     }
     if (!direkt) {
     h += `<section><label class="label" for="d-tacken">Tacken</label><div class="stepper"><button data-act="d-tstep" data-v="-1" aria-label="Ein Tacken weniger">−</button><input class="input" id="d-tacken" data-d="tacken" type="text" inputmode="numeric" value="${esc(d.tacken)}" placeholder="0" autocomplete="off"><button data-act="d-tstep" data-v="1" aria-label="Ein Tacken mehr">+</button></div>
-      <div class="chips">${[1, 2, 3, 4, 5, 6, 8].map((v) => `<button class="chip" data-act="d-tset" data-v="${v}" aria-pressed="${String(d.tacken) === String(v)}">${v}</button>`).join("")}</div></section>`;
+      <div class="chips">${[1, 2, 3, 4, 5, 6, 8].map((v) => `<button class="chip" data-act="d-tset" data-v="${v}" aria-pressed="${String(d.tacken) === String(v)}">${v}</button>`).join("")}<button class="chip" data-act="d-tset" data-v="0" aria-pressed="${String(d.tacken) === "0"}">Nullspiel</button></div></section>`;
     const stufen = DK.dopplungsStufen(S), dop = Math.min(d.dopplungen || 0, stufen.length);
     h += `<section><span class="label">Verdoppelt?</span><div class="dopp"><button class="iconbtn" data-act="d-dopp" data-v="-1" aria-label="Eine Verdoppelung zurück" ${dop ? "" : "disabled"}>−</button>
       <button class="btn ${dop ? "gold" : ""} dopp-x2" data-act="d-dopp" data-v="1" ${dop >= stufen.length ? "disabled" : ""}>×2<span class="small">${dop < stufen.length ? esc(stufen[dop]) : "Schluss"}</span></button>
@@ -1176,18 +1177,16 @@
     if (!s || !el || !draft) return;
     const nm = names(s);
     const g = draftGame();
-    const probs = DK.validateGame(g, nm.length);
+    const S = DK.normalizeSettings(s.settings);
+    const probs = DK.validateGame(g, nm.length, S);
     const sv = $("#d-save");
     if (sv) sv.disabled = probs.length > 0;
-    const S = DK.normalizeSettings(s.settings);
     const level = draftLevel(s);
     const sitting = nm.map((_, i) => i).filter((i) => !g.active.includes(i));
     const r = DK.evalGame(g, S, level, sitting);
+    const t = S.bock ? DK.bockTriggers(Object.assign({}, g, { bockHand: [] }), S, r) : [];
     const auto = $("#d-auto");
-    if (auto) {
-      const t = S.bock ? DK.bockTriggers(Object.assign({}, g, { bockHand: [] }), S, r) : [];
-      auto.textContent = t.length ? "Automatisch erkannt: " + t.join(", ") : "";
-    }
+    if (auto) auto.textContent = t.length ? "Automatisch erkannt: " + t.join(", ") : "";
     const raw = Object.assign({}, r.scores);
     DK.capGame(r, S, nm.length);
     const capNote = r.capped.length ? `<div class="small" style="color:var(--gold);font-weight:600">${capText(r, S, nm)}</div>` : "";
@@ -1203,7 +1202,8 @@
       return;
     }
     const parts = r.parts.map((p) => `${p.label} ×${fmtN(p.mult)}`).join(" · ");
-    el.innerHTML = `<div class="big"><b>${fmtN(r.base)} Tacken${r.mult !== 1 ? ` × ${fmtN(r.mult)} = ${fmtN(r.value)}` : ""}</b>${cent ? `<span class="num small muted">${euro(Math.abs(r.value) * cent)} ${g.kind === "solo" ? "je Gegenspieler" : "je Spieler"}${r.capped.length ? " vor Limit" : ""}</span>` : ""}</div>
+    const nullNote = r.base === 0 ? `<div class="small" style="font-weight:600">Nullspiel, 0 Tacken${S.bock && S.bockAuto.nullTacken ? ", löst Bock aus" : ""}${String(g.tacken).trim() === "" ? ". Das leere Feld zählt als 0." : ""}</div>` : "";
+    el.innerHTML = `${nullNote}<div class="big"><b>${fmtN(r.base)} Tacken${r.mult !== 1 ? ` × ${fmtN(r.mult)} = ${fmtN(r.value)}` : ""}</b>${cent ? `<span class="num small muted">${euro(Math.abs(r.value) * cent)} ${g.kind === "solo" ? "je Gegenspieler" : "je Spieler"}${r.capped.length ? " vor Limit" : ""}</span>` : ""}</div>
       ${parts ? `<div class="small muted">${esc(parts)}</div>` : ""}
       <div class="small">${g.active.map((p) => `${esc(nm[p])} <b class="num ${cls(r.scores[p] || 0)}">${sgn(r.scores[p] || 0)}</b>`).join(" · ")}</div>${capNote}`;
   }
@@ -1211,7 +1211,8 @@
     const s = current();
     if (!s || !draft) return;
     const g = draftGame();
-    if (DK.validateGame(g, s.players.length).length) return;
+    if (DK.validateGame(g, s.players.length, DK.normalizeSettings(s.settings)).length) return;
+    if (g.kind !== "direkt" && g.tacken === "") g.tacken = 0;
     const idx = draft.editIndex;
     if (idx != null) s.games[idx] = g; else s.games.push(g);
     s.updated = Date.now();
