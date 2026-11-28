@@ -142,3 +142,40 @@ test("Einstellungen werden aufgefüllt und begrenzt", () => {
   assert.equal(s.bockAuto.kontra, true);
   assert.equal(SK.normalizeSettings(null).centProPunkt, 1);
 });
+
+test("3.2: Höchstbetrag pro Spiel kürzt den Spielwert, Seeger-Fabian bleibt", () => {
+  // Grand Hand mit 4: 24 × 6 = 144, verloren ×2 = 288 Punkte, 1 Cent → 2,88 €; Limit 1 € → 100 Punkte je Gegner
+  const st = { limitEuro: 1, limitModus: "spiel", centProPunkt: 1 };
+  const rp = SK.replay(session([spiel({ typ: "grand", spitzen: 4, hand: true, won: false })], ["A", "B", "C"], st));
+  const r = rp.results[0];
+  assert.equal(r.value, 288);
+  assert.deepEqual(r.capped, [0]); // der Alleinspieler zahlt
+  assert.equal(r.scores[0], -100 - 50);
+  assert.equal(r.scores[1], 40);
+  assert.equal(SK.money(rp).reduce((a, b) => a + b, 0), 0);
+  // pro Abend (Standard) lässt die Einzelspiele in Ruhe
+  const rp2 = SK.replay(session([spiel({ typ: "grand", spitzen: 4, hand: true, won: false })], ["A", "B", "C"], { limitEuro: 1 }));
+  assert.equal(rp2.results[0].scores[0], -288 - 50);
+  assert.equal(rp2.S.limitModus, "abend");
+  // Kasse: je Gegner höchstens das Limit
+  const rp3 = SK.replay(session([spiel({ typ: "grand", spitzen: 4, hand: true, won: true })], ["A", "B", "C"], Object.assign({ zahlweise: "kasse" }, st)));
+  assert.deepEqual(rp3.results[0].scores, { 0: 200, 1: -100, 2: -100 });
+});
+
+test("3.2: Ramschrunde statt Bockrunde", () => {
+  const st = { bock: true, bockArt: "ramsch", ramsch: false };
+  const games = [spiel({ kontra: 1 }), { kind: "ramsch", active: [0, 1, 2], verlierer: 1, augen: 70 }, spiel({ declarer: 2, active: [0, 1, 2] })];
+  const rp = SK.replay(session(games, ["A", "B", "C"], st));
+  assert.equal(rp.results[1].ramschRunde, true);
+  assert.equal(rp.results[1].level, 0); // zählt nicht doppelt
+  assert.equal(rp.results[1].scores[1], -70);
+  assert.equal(rp.results[2].ramschRunde, true);
+  assert.equal(rp.next.ramschRunde, true); // Runde hat 3 Spiele, eines kommt noch
+  assert.deepEqual(SK.validateGame(games[1], 3, rp.S), []); // Ramsch geht in der Ramschrunde, auch wenn Ramsch sonst aus ist
+  // beides: Ramsch zählt doppelt, ein normales Spiel in der Runde nicht
+  const rp2 = SK.replay(session(games, ["A", "B", "C"], Object.assign({}, st, { bockArt: "beides" })));
+  assert.equal(rp2.results[1].scores[1], -140);
+  assert.equal(rp2.results[2].level, 0);
+  // Standard bleibt Bock
+  assert.equal(SK.normalizeSettings({}).bockArt, "bock");
+});

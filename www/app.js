@@ -5,7 +5,7 @@
   const SK = window.SK;
   const QS = window.QS;
   const KL = window.KL;
-  const APP_VERSION = "3.1.1";
+  const APP_VERSION = "3.2.0";
   const LS_KEY = "kreuzdame.v2";
   const BK_KEY = "kreuzdame.sicherungen";
   const TRASH_DAYS = 30;
@@ -678,6 +678,101 @@
       toast(ok ? "In die Zwischenablage kopiert" : "Kopieren geht hier leider nicht");
     }
   }
+  /** Zeichnet den Spielblock (laufender Stand) mit Gesamt und „Wer zahlt wem“ als Bild. */
+  function blockCanvas(s) {
+    const rp = replayOf(s), nm = names(s), n = nm.length, sh = shown(s, rp), cols = sessionColors(s), F = (v) => fmtPt(s, v);
+    const css = getComputedStyle(document.documentElement), c = (k, d) => css.getPropertyValue(k).trim() || d;
+    const C = { bg: c("--card", "#fff"), ink: c("--ink", "#16201c"), muted: c("--muted", "#5a6a63"), line: c("--line", "#d6dfda"), felt: c("--felt", "#15473e"), feltInk: c("--felt-ink", "#eef6f2"), pos: c("--pos", "#1d7a4c"), neg: c("--neg", "#b3352b"), gold: c("--gold", "#c9902a") };
+    const money = rp.S.tackenCent && !isEuroSchnell(s), ges = money ? moneyOf(rp) : null, tr = money ? DK.transfers(ges) : [];
+    const colW = 96, artW = 170, numW = 34, rowH = 30, pad = 16, headH = 64, thH = 34;
+    const W = pad * 2 + numW + artW + colW * n;
+    const rows = rp.results.length + (rp.start.any && !sh.hide ? 1 : 0);
+    const H = headH + thH + rowH * (rows + 1 + (money ? 1 : 0)) + (tr.length ? 38 + tr.length * 24 : 0) + pad * 2;
+    const k = 2, cv = document.createElement("canvas");
+    cv.width = W * k; cv.height = H * k;
+    const x = cv.getContext("2d");
+    x.scale(k, k);
+    const body = css.getPropertyValue("--f-body") || "sans-serif", numF = css.getPropertyValue("--f-num") || "monospace";
+    x.fillStyle = C.bg; x.fillRect(0, 0, W, H);
+    x.fillStyle = C.felt; x.fillRect(0, 0, W, headH);
+    x.fillStyle = C.feltInk; x.font = `700 20px ${body}`; x.textBaseline = "middle";
+    x.fillText(s.name, pad, 24);
+    x.font = `400 13px ${body}`;
+    x.fillText(`${fmtDate(s.created)} · ${s.games.length} ${plural(s.games.length, "Spiel", "Spiele")} · ${isSkat(s) ? "Skat" : isSchnell(s) ? "Schnelles Spiel" : "Doppelkopf"} · Kreuzdame`, pad, 46);
+    let y = headH;
+    const cellX = (i) => pad + numW + artW + colW * i;
+    const right = (t, i, yy, color, font) => { x.fillStyle = color; x.font = font; x.textAlign = "right"; x.fillText(t, cellX(i) + colW - 8, yy); x.textAlign = "left"; };
+    const fit = (t, w) => { if (x.measureText(t).width <= w) return t; while (t.length > 1 && x.measureText(t + "…").width > w) t = t.slice(0, -1); return t + "…"; };
+    x.font = `700 13px ${body}`;
+    nm.forEach((p, i) => { x.fillStyle = c("--pi" + cols[i], C.ink); x.textAlign = "right"; x.fillText(fit(p, colW - 12), cellX(i) + colW - 8, y + thH / 2); x.textAlign = "left"; });
+    x.fillStyle = C.muted; x.fillText("#", pad, y + thH / 2); x.fillText("Spiel", pad + numW, y + thH / 2);
+    y += thH;
+    const hline = (yy, w) => { x.strokeStyle = C.line; x.lineWidth = w || 1; x.beginPath(); x.moveTo(pad, yy); x.lineTo(W - pad, yy); x.stroke(); };
+    hline(y);
+    const valColor = (v) => (v > 0 ? C.pos : v < 0 ? C.neg : C.muted);
+    if (rp.start.any && !sh.hide) {
+      x.fillStyle = C.muted; x.font = `400 13px ${body}`; x.fillText("–", pad, y + rowH / 2); x.fillText("Übertrag", pad + numW, y + rowH / 2);
+      rp.start.values.forEach((v, i) => right(fmtVal(v, rp.start.unit), i, y + rowH / 2, valColor(v), `500 13px ${numF}`));
+      y += rowH; hline(y);
+    }
+    rp.results.forEach((r, gi) => {
+      if (r.level || r.ramschRunde) { x.fillStyle = C.gold; x.globalAlpha = 0.14; x.fillRect(pad, y, W - 2 * pad, rowH); x.globalAlpha = 1; }
+      const art = rowArt(s, rp, s.games[gi], r, nm);
+      const txt = art.top.replace(/<[^>]+>/g, "").replace(/&[a-z]+;/g, "").replace(/\s+/g, " ").trim();
+      x.fillStyle = C.muted; x.font = `400 12px ${numF}`; x.fillText(String(gi + 1), pad, y + rowH / 2);
+      x.fillStyle = C.ink; x.font = `500 13px ${body}`; x.fillText(fit(txt, artW - 8), pad + numW, y + rowH / 2);
+      nm.forEach((_, i) => {
+        const cum = r.cum[i] - sh.off[i], out = r.scores[i] === undefined;
+        right(F(cum), i, y + rowH / 2, out ? C.muted : valColor(cum), `${out ? 400 : 600} 13px ${numF}`);
+      });
+      y += rowH;
+      hline(y, r.roundEnd ? 2 : 1);
+    });
+    x.fillStyle = C.ink; x.font = `700 14px ${body}`; x.fillText("Stand", pad + numW, y + rowH / 2);
+    sh.totals.forEach((v, i) => right(F(v), i, y + rowH / 2, valColor(v), `700 14px ${numF}`));
+    y += rowH;
+    if (money) {
+      hline(y);
+      x.fillStyle = C.ink; x.font = `700 14px ${body}`; x.fillText("Gesamt €", pad + numW, y + rowH / 2);
+      ges.forEach((v, i) => right((v > 0 ? "+" : "") + euro(v).replace(" €", ""), i, y + rowH / 2, valColor(v), `700 14px ${numF}`));
+      y += rowH;
+    }
+    if (tr.length) {
+      y += 14;
+      x.fillStyle = C.ink; x.font = `700 14px ${body}`; x.fillText("Wer zahlt wem?", pad, y + 10);
+      y += 24;
+      x.font = `400 13px ${body}`;
+      for (const [a, b, v] of tr) { x.fillStyle = C.ink; x.fillText(`${nm[a]} zahlt an ${nm[b]}: ${euro(v)}`, pad, y + 8); y += 24; }
+    }
+    return cv;
+  }
+  async function shareImage(s) {
+    const name = `kreuzdame-${(s.name || "abend").toLowerCase().replace(/[^a-z0-9äöüß]+/g, "-").replace(/^-|-$/g, "") || "abend"}.png`;
+    let cv;
+    try { cv = blockCanvas(s); } catch (e) { toast("Das Bild ließ sich nicht erstellen."); return; }
+    const fs = plugin("Filesystem"), sh = plugin("Share");
+    try {
+      if (isNative && fs && sh) {
+        const data = cv.toDataURL("image/png").split(",")[1];
+        const w = await fs.writeFile({ path: name, data, directory: "CACHE" });
+        await sh.share({ title: s.name, files: [w.uri], dialogTitle: "Spielblock teilen" });
+        return;
+      }
+      const blob = await new Promise((res) => cv.toBlob(res, "image/png"));
+      const file = new File([blob], name, { type: "image/png" });
+      if (navigator.canShare && navigator.canShare({ files: [file] })) { await navigator.share({ files: [file], title: s.name }); return; }
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(blob);
+      a.download = name;
+      document.body.appendChild(a);
+      a.click();
+      setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
+      toast("Bild wird heruntergeladen");
+    } catch (e) {
+      if (e && (e.name === "AbortError" || /cancel/i.test(String(e.message)))) return;
+      toast("Teilen ging nicht.");
+    }
+  }
   async function exportFile() {
     const json = JSON.stringify(DATA, null, 1);
     const name = `kreuzdame-${new Date().toISOString().slice(0, 10)}.json`;
@@ -794,10 +889,11 @@
       const rp = replayOf(s);
       const bal = moneyOf(rp);
       s.playerIds.forEach((id, i) => {
-        const e = (m[id] = m[id] || { id, name: playerName(s, i), pts: 0, cents: 0, abende: 0, games: 0, won: 0, solos: 0, solosWon: 0 });
+        const e = (m[id] = m[id] || { id, name: playerName(s, i), pts: 0, cents: 0, abende: 0, games: 0, won: 0, solos: 0, solosWon: 0, best: null, top: 0 });
         e.pts += rp.totals[i];
         e.cents += bal[i];
         e.abende++;
+        if (s.games.length && (e.best == null || bal[i] > e.best)) e.best = bal[i];
       });
       s.games.forEach((g, gi) => {
         const r = rp.results[gi];
@@ -808,6 +904,8 @@
           if (st.counts) e.games++;
           if (st.won) e.won++;
           if (st.solo) { e.solos++; if (st.soloWon) e.solosWon++; }
+          // Höchstes gewonnenes Spiel als Alleinspieler bzw. Solist (Spielwert mit allen Faktoren)
+          if (st.soloWon && Math.abs(r.value || 0) > e.top) e.top = Math.abs(r.value || 0);
         }
       });
     }
@@ -882,6 +980,7 @@
   function limitText(S) {
     if (!S.limitEuro) return "kein Höchstbetrag";
     const L = Math.round(S.limitEuro * 100);
+    if ("centProPunkt" in S) return S.limitModus === "spiel" ? `Höchstbetrag ${euro(L)} pro Spiel je Gegenspieler` : `Höchstbetrag ${euro(L)} pro Abend`;
     return S.limitModus === "spiel" ? `Höchstbetrag ${euro(L)} pro Spiel (${S.aussetzerImSolo ? "Solist je Gegenspieler" : "Solist bis " + euro(L * 3)})` : `Höchstbetrag ${euro(L)} pro Abend`;
   }
 
@@ -900,8 +999,8 @@
     const out = [];
     for (const k of Object.keys(b)) {
       if (k === "notiz" || k === "wachHalten") continue;
-      // Skat: tackenCent und limitModus sind nur abgeleitete Namen für die Anzeige
-      if ("centProPunkt" in b && (k === "tackenCent" || k === "limitModus")) continue;
+      // Skat: tackenCent ist nur ein abgeleiteter Name für die Anzeige
+      if ("centProPunkt" in b && k === "tackenCent") continue;
       if (JSON.stringify(a[k]) === JSON.stringify(b[k])) continue;
       const n = RULE_NAMES[k] || (k.startsWith("bock") ? "Bock" : k.startsWith("pflicht") ? "Pflichtsolo" : "Tisch");
       if (!out.includes(n)) out.push(n);
@@ -947,7 +1046,8 @@
     p.push(S.verlorenFaktor === 2 ? "verloren doppelt" : "verloren einfach");
     if (S.kontraRe) p.push("Kontra und Re");
     p.push(S.ramsch ? "mit Ramsch" : "ohne Ramsch");
-    p.push(S.bock ? `Bock bis ${DK.BOCK_NAMES[S.bockMax]}` : "ohne Bock");
+    p.push(!S.bock ? "ohne Bock" : S.bockArt === "ramsch" ? "Ramschrunden" : S.bockArt === "beides" ? `Ramschrunden ×${fmtN(S.bockMult)}` : `Bock bis ${DK.BOCK_NAMES[S.bockMax]}`);
+    if (S.centProPunkt && S.limitEuro) p.push(limitText(S));
     return p.join(" · ");
   }
 
@@ -1061,6 +1161,7 @@
       if (S.showDealer) h += `<span class="st">Geber <b>${esc(nm[nx.dealer])}</b></span>`;
       if (n > (isSkat(s) ? 3 : 4)) h += `<span class="st">Setzt aus <b>${nx.sitting ? nx.sitting.map((i) => esc(nm[i])).join(", ") : "von Hand wählen"}</b></span>`;
       if (nx.level) h += `<span class="st bock">Nächstes Spiel <b>${DK.BOCK_NAMES[nx.level]} ×${fmtN(Math.pow(S.bockMult, nx.level))}</b></span>`;
+      if (nx.ramschRunde) h += `<span class="st bock">Nächstes Spiel <b>Ramschrunde</b></span>`;
       const diff = ruleDiffs(S, kernel(s).normalizeSettings(isSkat(s) ? DATA.skatDefaults : DATA.defaults));
       if (diff.length && !s.demo) h += `<button class="st linkbtn" data-act="tab" data-tab="regeln">Eigene Regeln: <b>${esc(diff.join(", "))}</b></button>`;
     }
@@ -1085,6 +1186,21 @@
     return { hide, totals, bal, off: hide ? rp.start.tacken : rp.totals.map(() => 0) };
   }
 
+  /** Verlaufskurve: laufender Stand je Spieler über alle Spiele (wie auf der Liste, nur als Linie). */
+  function verlauf(s, rp, nm, sh) {
+    const n = nm.length, cols = sessionColors(s), off = sh.off;
+    const pts = [nm.map((_, i) => (rp.start.tacken[i] || 0) - off[i])].concat(rp.results.map((r) => r.cum.map((v, i) => v - off[i])));
+    let lo = 0, hi = 0;
+    for (const row of pts) for (const v of row) { if (v < lo) lo = v; if (v > hi) hi = v; }
+    if (hi === lo) hi = lo + 1;
+    const W = 320, H = 150, P = 6, X = (k) => P + (k * (W - 2 * P)) / (pts.length - 1), Y = (v) => P + ((hi - v) * (H - 2 * P)) / (hi - lo);
+    const lines = nm.map((_, i) => `<polyline fill="none" stroke="var(--pi${cols[i]})" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round" vector-effect="non-scaling-stroke" points="${pts.map((row, k) => `${X(k).toFixed(1)},${Y(row[i]).toFixed(1)}`).join(" ")}"/>`).join("");
+    const zero = `<line x1="0" x2="${W}" y1="${Y(0).toFixed(1)}" y2="${Y(0).toFixed(1)}" stroke="currentColor" stroke-opacity=".25" stroke-dasharray="3 4" vector-effect="non-scaling-stroke"/>`;
+    const legend = nm.map((p, i) => `<span class="lg"><i style="background:var(--pi${cols[i]})"></i>${esc(p)}</span>`).join("");
+    return `<section><details class="verlauf" open><summary><h3 style="display:inline">Verlauf</h3></summary>
+      <svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" role="img" aria-label="Verlauf des Stands über ${rp.results.length} Spiele">${zero}${lines}</svg>
+      <div class="legend small">${legend}</div><p class="small muted">${esc(unitOf(s))} nach jedem Spiel${sh.hide ? ", ohne Übertrag" : rp.start.any ? ", mit Übertrag" : ""}. Oben ${fmtN(hi)}, unten ${fmtN(lo)}.</p></details></section>`;
+  }
   function tabStand(s, rp, nm) {
     const S = rp.S, nx = rp.next;
     const sh = shown(s, rp), bal = sh.bal, tot = sh.totals;
@@ -1100,6 +1216,7 @@
       return `<div class="pcard tint ${out ? "out" : ""} ${i === leader ? "lead" : ""}" style="${pc(cols[i])}"><span class="nm">${avatar(s.playerIds[i], "sm")}<span>${esc(nm[i])}</span>${i === leader ? `<span class="crown" title="Führt">♣</span>` : ""}${!s.closed && S.showDealer && nx.dealer === i ? `<span class="badge geber">Geber</span>` : ""}${out && nx.dealer !== i ? `<span class="badge">setzt aus</span>` : ""}</span>
         <span class="pt ${cls(tot[i])}">${F(tot[i])}${euroMode ? " €" : ""}</span>${S.tackenCent && !euroMode ? `<span class="eur">${euro(bal[i])}</span>` : ""}</div>`;
     }).join("") + `</div>${S.tackenCent && s.games.length && !schnell ? `<p class="small muted">Euro: Abend gesamt${S.limitEuro ? ` · ${esc(limitText(S))}` : ""}.</p>` : ""}${schnell && s.games.length && QS.summe({ active: tot.map((_, i) => i), werte: tot }) !== 0 ? `<p class="small muted">Die Summe ist nicht 0. Abgerechnet wird gegen den Durchschnitt${S.tackenCent && !euroMode ? " (Euro-Beträge oben)" : ""}.</p>` : ""}${sh.hide ? `<p class="small muted">Nur dieser Abend. Der Übertrag ist ausgeblendet, zählt in der Abrechnung aber mit.</p>` : ""}</section>`;
+    if (s.games.length >= 2) h += verlauf(s, rp, nm, sh);
     if (!s.games.length) {
       h += `<div class="empty"><h3>Das erste Spiel wartet</h3><p class="muted">${schnell ? "Tippe auf „Spiel eintragen“ und trag für jeden den Betrag ein, mit ± für Minus. Die App zählt zusammen." : isSkat(s) ? "Tippe auf „Spiel eintragen“, wähle Alleinspieler, Spiel und Ergebnis. Den Spielwert rechnet die App." : "Tippe auf „Spiel eintragen“, wähle die Gewinner und trage die Tacken ein. Den Rest rechnet die App."}</p></div>`;
     } else {
@@ -1128,7 +1245,7 @@
     if (S.bock && !s.closed && !locked) {
       const q = nx.queue;
       h += `<section><div class="sec-head"><h3>Bock</h3><div class="row" style="justify-content:flex-end">${q.some((x) => x > 0) ? `<button class="btn small" data-act="bock-del">Bockrunde streichen</button>` : ""}<button class="btn small" data-act="bock-add">Bockrunde von Hand</button></div></div>
-        <p class="small muted">${q.some((x) => x > 0) ? `Kommende Spiele: ${q.map((x) => (x ? "×" + fmtN(Math.pow(S.bockMult, x)) : "×1")).join(" · ")}` : "Gerade keine Bockrunde offen."}</p>
+        <p class="small muted">${q.some((x) => x > 0) ? `Kommende Spiele: ${q.map((x) => (!x ? "×1" : S.bockArt === "ramsch" ? "Ramsch" : S.bockArt === "beides" ? "Ramsch ×" + fmtN(Math.pow(S.bockMult, x)) : "×" + fmtN(Math.pow(S.bockMult, x)))).join(" · ")}` : "Gerade keine Bockrunde offen."}</p>
         ${s.bockExtra.length ? `<button class="linkbtn small" style="align-self:flex-start" data-act="bock-undo">${s.bockExtra[s.bockExtra.length - 1].minus ? "Gestrichene Bockrunde zurückholen" : "Letzte Bockrunde von Hand zurücknehmen"}</button>` : ""}</section>`;
     }
     const wort = schnell ? "Spiel" : "Abend", probe = !s.closed && KL.istProbe(LIC, s, KAUF_AKTIV);
@@ -1141,6 +1258,7 @@
   function capText(r, S, nm) {
     const L = euro(S.limitEuro * 100);
     if (r.direkt) return `Limit ${L} pro Spiel: ${r.capped.map((p) => esc(nm[p])).join(", ")} ${r.capped.length === 1 ? "zahlt" : "zahlen"} nur ${L}, die Gewinne sind anteilig gekürzt.`;
+    if (r.kind === "spiel" || r.kind === "ramsch") return `Limit ${L} pro Spiel: Spielwert gekürzt, je Gegenspieler höchstens ${L}.`;
     return `Limit ${L} pro Spiel: gekürzt auf ${L} je Spieler${r.solo ? `, der Solist ${euro(S.limitEuro * 100 * (Object.keys(r.scores).length - 1))}` : ""}.`;
   }
 
@@ -1150,11 +1268,15 @@
     if (g.kind === "eingepasst") return "Eingepasst";
     if (g.kind === "ramsch") return r && r.durchmarsch != null ? `Ramsch: Durchmarsch von ${nm[r.durchmarsch] || "?"}` : `Ramsch: ${nm[g.verlierer] || "?"} verliert`;
     if (g.kind === "spiel") return `${nm[g.declarer] || "?"}: ${SK.gameName(g)} ${r && r.ueberreizt ? "überreizt" : r ? (r.won ? "gewonnen" : "verloren") : ""}`.trim();
-    if (g.kind === "solo") return `Solo ${nm[g.soloist] || "?"} ${g.soloWon ? "gewonnen" : "verloren"}${g.pflicht ? " (Pflicht)" : ""}`;
+    if (g.kind === "solo") return `${g.soloArt ? soloArtName(g.soloArt) : "Solo"} ${nm[g.soloist] || "?"} ${g.soloWon ? "gewonnen" : "verloren"}${g.pflicht ? " (Pflicht)" : ""}`;
     if (!(g.winners || []).length) return "Nullspiel ohne Gewinner";
     return "Gewinner: " + (g.winners || []).map((p) => nm[p]).join(" & ") + (g.partei ? ` (${g.partei === "re" ? "Re" : "Kontra"})` : "");
   }
 
+  /** Kurzbeschreibung einer Zeile im Spielblock: oben Art und Wert (HTML), darunter Stichworte. */
+  function rowArt(s, rp, g, r, nm) {
+    return isSchnell(s) ? { top: `Spiel${r.mult !== 1 ? ` <span class="mult">×${fmtN(r.mult)}</span>` : ""}`, sub: [r.level ? QS.BOCK_NAMES[r.level] : "", r.triggers.length ? "löst Bock aus" : ""] } : isSkat(s) ? skatRowText(g, r, nm) : { top: `${g.kind === "direkt" ? "Direkt" : `${g.kind === "solo" ? (g.soloArt ? esc(soloArtName(g.soloArt)) : "Solo") : r.base === 0 ? "Nullspiel" : "Normal"} <span class="num">${fmtN(r.base)}</span>`}${r.mult !== 1 ? ` <span class="mult">×${fmtN(r.mult)}</span>` : ""}${cappedValue(r) != null ? ` <span class="num">→ ${fmtN(cappedValue(r))}</span>` : ""}`, sub: [g.partei ? (g.partei === "re" ? "Re" : "Kontra") : "", g.schwarz ? "schwarz" : "", r.capped && r.capped.length ? `Limit ${euro(Math.round(rp.S.limitEuro * 100))}` : "", r.triggers.length ? "löst Bock aus" : g.kind === "solo" ? (g.soloWon ? "gewonnen" : "verloren") : ""] };
+  }
   function tabSpiele(s, rp, nm) {
     const scols = sessionColors(s);
     if (!s.games.length && !rp.start.any) return `<div class="empty"><h3>Noch keine Spiele</h3><p class="muted">Hier entsteht der Spielblock: jede Zeile ein Spiel, jede Spalte ein Spieler.</p></div>`;
@@ -1166,7 +1288,7 @@
     }
     rp.results.forEach((r, i) => {
       const g = s.games[i];
-      const art = isSchnell(s) ? { top: `Spiel${r.mult !== 1 ? ` <span class="mult">×${fmtN(r.mult)}</span>` : ""}`, sub: [r.level ? QS.BOCK_NAMES[r.level] : "", r.triggers.length ? "löst Bock aus" : ""] } : isSkat(s) ? skatRowText(g, r, nm) : { top: `${g.kind === "direkt" ? "Direkt" : `${g.kind === "solo" ? "Solo" : r.base === 0 ? "Nullspiel" : "Normal"} <span class="num">${fmtN(r.base)}</span>`}${r.mult !== 1 ? ` <span class="mult">×${fmtN(r.mult)}</span>` : ""}${cappedValue(r) != null ? ` <span class="num">→ ${fmtN(cappedValue(r))}</span>` : ""}`, sub: [g.partei ? (g.partei === "re" ? "Re" : "Kontra") : "", g.schwarz ? "schwarz" : "", r.capped && r.capped.length ? `Limit ${euro(Math.round(rp.S.limitEuro * 100))}` : "", r.triggers.length ? "löst Bock aus" : g.kind === "solo" ? (g.soloWon ? "gewonnen" : "verloren") : ""] };
+      const art = rowArt(s, rp, g, r, nm);
       h += `<tr ${locked ? "" : `data-act="edit-game" data-i="${i}"`} class="${r.roundEnd ? "roundend" : ""} ${r.level ? "bl" + Math.min(r.level, 3) : ""}"><td class="num muted">${i + 1}</td><td><div>${art.top}</div><div class="gtype">${art.sub.filter(Boolean).map(esc).join(" · ")}</div></td>` +
         nm.map((_, pi) => {
           const v = r.scores[pi];
@@ -1180,7 +1302,7 @@
       const ges = moneyOf(rp), cap = cappedOf(rp);
       h += `<tr class="gesamt"><td></td><td><b>Gesamt €</b>${sh.hide ? `<div class="gtype">inkl. Übertrag</div>` : ""}</td>${ges.map((v, i) => `<td class="sum ${cls(v)}">${v > 0 ? "+" : ""}${euro(v).replace(" €", "")}${cap.includes(i) ? `<small class="muted">Limit</small>` : ""}</td>`).join("")}</tr>`;
     }
-    h += `</tbody></table></div></section>`;
+    h += `</tbody></table></div>${s.games.length ? `<div class="row" style="margin-top:10px"><button class="btn small" data-act="share-img">Spielblock als Bild teilen</button></div>` : ""}</section>`;
     return h;
   }
 
@@ -1190,8 +1312,10 @@
     const trig = r.triggers.length ? "löst Bock aus" : "";
     if (g.kind === "direkt") return { top: "Direkt", sub: [trig] };
     if (g.kind === "eingepasst") return { top: "Eingepasst", sub: [trig] };
-    if (g.kind === "ramsch") return { top: `Ramsch <span class="num">${fmtN(r.base)}</span>${mult}`, sub: [r.durchmarsch != null ? `Durchmarsch ${nm[r.durchmarsch]}` : `${nm[g.verlierer] || "?"} verliert`, trig] };
-    return { top: `${esc(SK.gameName(g))} <span class="num">${fmtN(r.base)}</span>${mult}`, sub: [nm[g.declarer] || "?", r.ueberreizt ? "überreizt" : r.won ? "gewonnen" : "verloren", trig] };
+    const rr = r.ramschRunde ? "Ramschrunde" : "";
+    const lim = r.capped && r.capped.length ? "Limit" : "";
+    if (g.kind === "ramsch") return { top: `Ramsch <span class="num">${fmtN(r.base)}</span>${mult}${cappedValue(r) != null ? ` <span class="num">→ ${fmtN(cappedValue(r))}</span>` : ""}`, sub: [r.durchmarsch != null ? `Durchmarsch ${nm[r.durchmarsch]}` : `${nm[g.verlierer] || "?"} verliert`, rr, lim, trig] };
+    return { top: `${esc(SK.gameName(g))} <span class="num">${fmtN(r.base)}</span>${mult}${cappedValue(r) != null ? ` <span class="num">→ ${fmtN(cappedValue(r))}</span>` : ""}`, sub: [nm[g.declarer] || "?", r.ueberreizt ? "überreizt" : r.won ? "gewonnen" : "verloren", rr, lim, trig] };
   }
 
   function resultText(s, rp, nm) {
@@ -1234,7 +1358,7 @@
     if (s.closed && !s.demo && (DATA.lastExport || 0) < (s.updated || 0)) {
       h += `<div class="banner"><span><b>${schnell ? "Spiel" : "Abend"} beendet.</b> Jetzt eine Sicherung speichern? Ein Tipp, dann z. B. per WhatsApp an dich selbst schicken.</span><button class="btn small" data-act="export">Sicherung speichern</button></div>`;
     }
-    h += `<section><div class="row"><button class="btn primary" data-act="share">Ergebnis teilen</button><button class="btn" data-act="copy">Kopieren</button></div></section>`;
+    h += `<section><div class="row"><button class="btn primary" data-act="share">Ergebnis teilen</button><button class="btn" data-act="share-img">Als Bild</button><button class="btn" data-act="copy">Kopieren</button></div></section>`;
     return h;
   }
 
@@ -1318,6 +1442,7 @@
     verlorenFaktor: [["2", "doppelt"], ["1", "einfach"]],
     grandWert: [["24", "24 (heute üblich)"], ["20", "20 (alte Regel)"]],
     ramschWertung: [["augen", "Verlierer bekommt seine Augen minus"], ["fest", "Fester Wert"]],
+    bockArt: [["bock", "Bockrunde: alle Spiele zählen mehr"], ["ramsch", "Ramschrunde statt Bockrunde"], ["beides", "Ramschrunde, und Ramsch zählt mehr"]],
   };
   function sw(scope, key, val, label, hint) {
     const id = `s-${scope}-${key}`;
@@ -1403,7 +1528,8 @@
       ${numf(scope, "centProPunkt", S.centProPunkt, "Cent pro Punkt", "0 schaltet die Umrechnung in Euro aus. Üblich sind 0,1 bis 1 Cent.")}
       ${sel(scope, "zahlweise", S.zahlweise, "Wie wird geschrieben?")}
       ${S.zahlweise === "liste" ? sel(scope, "abrechnung", S.abrechnung, "Abrechnung am Ende", "Differenz: Wer 100 Punkte vor einem anderen liegt, bekommt von ihm 100 × Cent. Durchschnitt: halb so viel bei 3 Spielern.") : sw(scope, "aussetzerZahlen", S.aussetzerZahlen, "Aussetzer zahlen und kassieren mit", "Wer gerade aussetzt, zählt als weiterer Gegenspieler.")}
-      ${numf(scope, "limitEuro", S.limitEuro, "Höchstbetrag pro Abend (€)", "Niemand zahlt am Ende mehr. Die Gewinner bekommen dann anteilig weniger. 0 = kein Limit.")}
+      ${numf(scope, "limitEuro", S.limitEuro, "Höchstbetrag (€)", "0 = kein Limit.")}
+      ${S.limitEuro ? sel(scope, "limitModus", S.limitModus, "Höchstbetrag gilt", S.limitModus === "spiel" ? "Pro Spiel zahlt oder bekommt jeder Gegenspieler höchstens diesen Betrag. Der Spielwert wird gekürzt, Seeger-Fabian-Punkte bleiben." : "Niemand zahlt am Ende mehr. Die Gewinner bekommen dann anteilig weniger.") : ""}
     </section>
     <section class="sgroup"><header><h3>Wertung</h3></header>
       ${sel(scope, "verlorenFaktor", String(S.verlorenFaktor), "Verlorenes Spiel zählt")}
@@ -1428,6 +1554,7 @@
       ${sel(scope, "bockMax", S.bockMax, "Höchste Stufe")}
       ${sel(scope, "bockModus", S.bockModus, "Neue Bockrunde während einer Bockrunde")}
       ${sel(scope, "bockProSpiel", S.bockProSpiel, "Mehrere Auslöser in einem Spiel")}
+      ${sel(scope, "bockArt", S.bockArt, "Was wird in der Runde gespielt?", "Ramschrunde: Jeder gibt einmal, es wird Ramsch gespielt (geht auch, wenn Ramsch sonst aus ist). Ein Grand Hand oder anderes Spiel lässt sich trotzdem eintragen.")}
       <div class="srule wide"><div class="txt"><b>Erkennt die App selbst</b></div></div>
       ${sw(scope, "bockAuto.kontra", S.bockAuto.kontra, SK.AUTO_TRIGGERS.kontra)}
       ${sw(scope, "bockAuto.grandHand", S.bockAuto.grandHand, SK.AUTO_TRIGGERS.grandHand)}
@@ -1503,7 +1630,7 @@
       const old = s.settings;
       s.settings = Object.assign({}, S, { [key]: JSON.parse(JSON.stringify(D[key])) });
       // Höchstbetrag und Art des Höchstbetrags gehören zusammen
-      if (key === "limitEuro" || key === "limitModus") { s.settings.limitEuro = D.limitEuro; if (!skat) s.settings.limitModus = D.limitModus; }
+      if (key === "limitEuro" || key === "limitModus") { s.settings.limitEuro = D.limitEuro; s.settings.limitModus = D.limitModus; }
       s.settings = K.normalizeSettings(s.settings);
       s.updated = Date.now();
       save({ snapshot: true });
@@ -1520,17 +1647,42 @@
     return c;
   }
   function statTable(t, skat) {
-    return `<div class="pad scrolly"><table><thead><tr><th>Spieler</th><th></th><th>Geld</th><th>${skat ? "Punkte" : "Tacken"}</th><th>Abende</th><th>Spiele</th><th>Gewonnen</th><th>${skat ? "Allein&shy;spiele" : "Soli"}</th></tr></thead><tbody>` +
-      t.map((p) => `<tr><td><b>${esc(p.name)}</b></td><td></td><td class="v ${cls(p.cents)}">${euro(p.cents)}</td><td class="v ${cls(p.pts)}">${sgn(p.pts)}</td><td class="v">${p.abende}</td><td class="v">${p.games}</td><td class="v">${p.games ? Math.round((p.won / p.games) * 100) : 0} %</td><td class="v">${p.solosWon} / ${p.solos}</td></tr>`).join("") +
+    return `<div class="pad scrolly"><table><thead><tr><th>Spieler</th><th></th><th>Geld</th><th>${skat ? "Punkte" : "Tacken"}</th><th>Abende</th><th>Spiele</th><th>Gewonnen</th><th>${skat ? "Allein&shy;spiele" : "Soli"}</th><th>Bester Abend</th><th>${skat ? "Höchstes Spiel" : "Höchstes Solo"}</th></tr></thead><tbody>` +
+      t.map((p) => `<tr><td><b>${esc(p.name)}</b></td><td></td><td class="v ${cls(p.cents)}">${euro(p.cents)}</td><td class="v ${cls(p.pts)}">${sgn(p.pts)}</td><td class="v">${p.abende}</td><td class="v">${p.games}</td><td class="v">${p.games ? Math.round((p.won / p.games) * 100) : 0} %</td><td class="v">${p.solosWon} / ${p.solos}</td><td class="v ${cls(p.best || 0)}">${p.best == null ? "–" : euro(p.best)}</td><td class="v">${p.top ? fmtN(p.top) : "–"}</td></tr>`).join("") +
       `</tbody></table></div>`;
+  }
+  /** Wie oft wurde welche Art gespielt und gewonnen? Doppelkopf: Solo-Arten, Skat: Spielarten. */
+  function artenStat(game) {
+    const m = new Map();
+    const add = (k, won) => { const e = m.get(k) || { n: 0, won: 0 }; e.n++; if (won) e.won++; m.set(k, e); };
+    for (const s of Object.values(DATA.sessions)) {
+      if (s.demo || gameOf(s) !== game) continue;
+      const rp = game === "skat" ? replayOf(s) : null;
+      s.games.forEach((g, gi) => {
+        if (game === "skat") {
+          const r = rp.results[gi];
+          if (g.kind === "spiel" && SK.TYP_NAMES[g.typ]) add(SK.TYP_NAMES[g.typ] + (g.hand ? " Hand" : ""), r && r.won);
+          else if (g.kind === "ramsch") add("Ramsch", false);
+          else if (g.kind === "eingepasst") add("Eingepasst", false);
+        } else if (g.kind === "solo") add(g.soloArt ? soloArtName(g.soloArt) : "ohne Angabe", g.soloWon);
+      });
+    }
+    return [...m.entries()].sort((a, b) => b[1].n - a[1].n);
+  }
+  function artenTable(game) {
+    const a = artenStat(game);
+    if (!a.length) return "";
+    const skat = game === "skat", noWin = (k) => k === "Ramsch" || k === "Eingepasst";
+    return `<h3 style="margin-top:14px">${skat ? "Spielarten" : "Soli nach Art"}</h3><div class="pad scrolly"><table><thead><tr><th>${skat ? "Spiel" : "Solo"}</th><th>Anzahl</th><th>Gewonnen</th></tr></thead><tbody>` +
+      a.map(([k, e]) => `<tr><td>${esc(k)}</td><td class="v">${e.n}</td><td class="v">${noWin(k) ? "–" : Math.round((e.won / e.n) * 100) + " %"}</td></tr>`).join("") + `</tbody></table></div>`;
   }
   function viewStatistik() {
     const t = allTime("doppelkopf"), ts = allTime("skat");
     if (!t.length && !ts.length) return `<main class="wrap"><section><h2>Statistik</h2><div class="empty"><p class="muted">Sobald ihr einen Abend gespielt habt, steht hier, wer über alle Abende vorne liegt. Beispielabende zählen nicht mit.</p><a class="btn primary" href="#neu">Abend anlegen</a></div></section></main>`;
-    const skatPart = ts.length ? `<section><h2>Skat über alle Abende</h2>${statTable(ts, true)}<p class="small muted" style="margin-top:10px">Gewonnen zählt Spiele als Alleinspieler und als Gegenspieler, ohne Ramsch und Eingepasst.</p></section>` : "";
+    const skatPart = ts.length ? `<section><h2>Skat über alle Abende</h2>${statTable(ts, true)}<p class="small muted" style="margin-top:10px">Gewonnen zählt Spiele als Alleinspieler und als Gegenspieler, ohne Ramsch und Eingepasst. Höchstes Spiel: gewonnen als Alleinspieler, mit allen Faktoren.</p>${artenTable("skat")}</section>` : "";
     if (!t.length) return `<main class="wrap">${skatPart}</main>`;
     return `<main class="wrap"><section><h2>${ts.length ? "Doppelkopf" : "Statistik"} über alle Abende</h2><p class="small muted">Beispielabende zählen nicht mit.</p>
-      ${statTable(t, false)}${(() => { const rk = reKontra(Object.values(DATA.sessions).filter((x) => !x.demo)); const n = rk.re + rk.kontra; return n ? `<p class="small muted" style="margin-top:10px">Re gegen Kontra (wo angetippt): Re gewann <b>${rk.re}</b> Mal (${Math.round((rk.re / n) * 100)} %), Kontra <b>${rk.kontra}</b> Mal (${Math.round((rk.kontra / n) * 100)} %).</p>` : ""; })()}</section>${skatPart}</main>`;
+      ${statTable(t, false)}${(() => { const rk = reKontra(Object.values(DATA.sessions).filter((x) => !x.demo)); const n = rk.re + rk.kontra; return n ? `<p class="small muted" style="margin-top:10px">Re gegen Kontra (wo angetippt): Re gewann <b>${rk.re}</b> Mal (${Math.round((rk.re / n) * 100)} %), Kontra <b>${rk.kontra}</b> Mal (${Math.round((rk.kontra / n) * 100)} %).</p>` : ""; })()}${artenTable("doppelkopf")}</section>${skatPart}</main>`;
   }
 
   /* ---------- Spielerprofil ---------- */
@@ -1585,6 +1737,10 @@
     if (draft && JSON.stringify(draft) !== draftOrig) { toast("Zum Verwerfen auf „Abbrechen“ tippen."); return; }
     closeSheet();
   }
+  const SOLO_ARTEN = [["damen", "Damen"], ["buben", "Buben"], ["fleischlos", "Fleischlos"], ["farbe", "Farbsolo"], ["hochzeit", "Stille Hochzeit"]];
+  const soloArtName = (k) => (SOLO_ARTEN.find((x) => x[0] === k) || [k, ""])[1];
+  /** Tacken aus dem Rechner: 1 fürs Gewinnen, je 1 für keine 90/60/30 und je 1 für jede Absage. */
+  const calcTacken = (c) => 1 + (c.stufe || 0) + (c.ans || 0);
   function newDraft(s, editIndex) {
     if (isSkat(s)) return newSkatDraft(s, editIndex);
     if (isSchnell(s)) {
@@ -1643,7 +1799,8 @@
       if (g.dbock) dg.bock = true;
       return dg;
     }
-    delete g.dvals; delete g.dunit; delete g.altenAuto; delete g.dbock;
+    delete g.dvals; delete g.dunit; delete g.altenAuto; delete g.dbock; delete g.calc;
+    if (g.kind !== "solo" || !g.soloArt) delete g.soloArt;
     if (!g.schwarz) delete g.schwarz;
     if (g.kind !== "normal" || !g.partei || !(g.winners || []).length) delete g.partei;
     g.tacken = String(g.tacken).trim() === "" ? "" : Math.round(Number(String(g.tacken).replace(",", ".")) || 0);
@@ -1678,7 +1835,8 @@
       h += direktSection(S, d, nm, dcols, "Tacken");
     } else if (solo) {
       h += `<section><span class="label">Ergebnis</span><div class="seg" role="group" aria-label="Solo gewonnen oder verloren"><button data-act="d-solowon" data-v="1" aria-pressed="${d.soloWon === true}">Gewonnen</button><button data-act="d-solowon" data-v="0" aria-pressed="${d.soloWon === false}">Verloren</button></div></section>
-        <section><span class="label">Wer hat das Solo gespielt?</span><div class="chips">${d.active.map((i) => `<button class="chip win pchip" style="${pc(dcols[i])}" data-act="d-soloist" data-i="${i}" aria-pressed="${d.soloist === i}">${esc(nm[i])}</button>`).join("")}</div>
+        <section><span class="label">Wer hat das Solo gespielt?</span><div class="chips">${d.active.map((i) => `<button class="chip win pchip" style="${pc(dcols[i])}" data-act="d-soloist" data-i="${i}" aria-pressed="${d.soloist === i}">${esc(nm[i])}</button>`).join("")}</div></section>
+        <section><span class="label">Welches Solo? <span class="okhint">freiwillig, für die Statistik</span></span><div class="chips">${SOLO_ARTEN.map(([k, l]) => `<button class="chip" data-act="d-soloart" data-v="${k}" aria-pressed="${d.soloArt === k}">${l}</button>`).join("")}</div>
         ${S.pflichtsolo ? `<label class="row" style="justify-content:space-between"><span>Pflichtsolo${S.pflichtGeberBleibt ? " (Geber gibt danach noch einmal)" : ""}</span><span class="switch"><input type="checkbox" data-d="pflicht" ${d.pflicht ? "checked" : ""}><span></span></span></label>` : ""}</section>`;
     } else {
       h += `<section><span class="label">Welche Partei hat gewonnen?${DK.parteiNoetig(d, S) ? ` <span class="${d.partei ? "okhint" : "need"}">Pflicht, weil verdoppelt</span>` : ""}</span><div class="seg" role="group" aria-label="Re oder Kontra"><button data-act="d-partei" data-v="re" aria-pressed="${d.partei === "re"}">Re</button><button data-act="d-partei" data-v="kontra" aria-pressed="${d.partei === "kontra"}">Kontra</button></div></section>
@@ -1686,7 +1844,11 @@
     }
     if (!direkt) {
     h += `<section><label class="label" for="d-tacken">Tacken</label><div class="stepper"><button data-act="d-tstep" data-v="-1" aria-label="Ein Tacken weniger">−</button><input class="input" id="d-tacken" data-d="tacken" type="text" inputmode="numeric" value="${esc(d.tacken)}" placeholder="0" autocomplete="off"><button data-act="d-tstep" data-v="1" aria-label="Ein Tacken mehr">+</button></div>
-      <div class="chips">${[1, 2, 3, 4, 5, 6, 8].map((v) => `<button class="chip" data-act="d-tset" data-v="${v}" aria-pressed="${String(d.tacken) === String(v)}">${v}</button>`).join("")}<button class="chip" data-act="d-tset" data-v="0" aria-pressed="${String(d.tacken) === "0"}">Nullspiel</button></div></section>`;
+      <div class="chips">${[1, 2, 3, 4, 5, 6, 8].map((v) => `<button class="chip" data-act="d-tset" data-v="${v}" aria-pressed="${String(d.tacken) === String(v)}">${v}</button>`).join("")}<button class="chip" data-act="d-tset" data-v="0" aria-pressed="${String(d.tacken) === "0"}">Nullspiel</button></div>
+      <details class="calc" ${d.calc ? "open" : ""}><summary>Tacken zählen lassen</summary>${(() => { const c = d.calc || { stufe: 0, ans: 0 }; const st = [[1, "keine 90"], [2, "keine 60"], [3, "keine 30"]]; return `<p class="small muted">Gewonnen zählt 1. Tippe an, was die Verlierer nicht geschafft haben und was abgesagt war. Sonderpunkte und „Gegen die Alten“ kommen unten dazu, Schwarz über den Schwarz-Knopf.</p>
+        <span class="label">Verlierer hatten</span><div class="chips">${st.map(([v, l]) => `<button class="chip" data-act="d-calc" data-k="stufe" data-v="${v}" aria-pressed="${c.stufe >= v}">${l}</button>`).join("")}</div>
+        <span class="label">Abgesagt</span><div class="chips">${st.map(([v, l]) => `<button class="chip" data-act="d-calc" data-k="ans" data-v="${v}" aria-pressed="${c.ans >= v}">${l}</button>`).join("")}</div>
+        <p class="small"><b>${d.calc ? `= ${calcTacken(c)} ${plural(calcTacken(c), "Tacken", "Tacken")}` : "Noch nichts angetippt."}</b></p>`; })()}</details></section>`;
     const stufen = DK.dopplungsStufen(S), dop = Math.min(d.dopplungen || 0, stufen.length);
     h += `<section><span class="label">Verdoppelt?</span><div class="dopp"><button class="iconbtn" data-act="d-dopp" data-v="-1" aria-label="Eine Verdoppelung zurück" ${dop ? "" : "disabled"}>−</button>
       <button class="btn ${dop ? "gold" : ""} dopp-x2" data-act="d-dopp" data-v="1" ${dop >= stufen.length ? "disabled" : ""}>×2<span class="small">${dop < stufen.length ? esc(stufen[dop]) : "Schluss"}</span></button>
@@ -1786,12 +1948,14 @@
 
   /* ---------- Skat eintragen ---------- */
   function skatKindSeg(d, S) {
-    const kinds = [["spiel", "Spiel"]].concat(S.ramsch ? [["ramsch", "Ramsch"]] : [], [["eingepasst", "Eingepasst"], ["direkt", "Direkt"]]);
+    const kinds = [["spiel", "Spiel"]].concat(S.ramsch || (S.bock && S.bockArt !== "bock") ? [["ramsch", "Ramsch"]] : [], [["eingepasst", "Eingepasst"], ["direkt", "Direkt"]]);
     return `<div class="seg big" role="group" aria-label="Spielart">${kinds.map(([k, l]) => `<button data-act="k-kind" data-v="${k}" aria-pressed="${d.kind === k}">${l}</button>`).join("")}</div>`;
   }
   const SUITS = [["karo", "♦", true], ["herz", "♥", true], ["pik", "♠", false], ["kreuz", "♣", false]];
   function skatSheetBody(s, S, nm, d, dcols, level) {
     let h = "";
+    if (S.bock && S.bockArt === "beides" && d.kind !== "ramsch") level = 0;
+    if (d.editIndex == null && replayOf(s).next.ramschRunde) h += `<div class="banner"><span><b>Ramschrunde.</b> Wer trotzdem ein Spiel ansagt, tippt oben auf „Spiel“.</span></div>`;
     const pchips = (act, sel) => `<div class="chips">${d.active.map((i) => `<button class="chip win pchip" style="${pc(dcols[i])}" data-act="${act}" data-i="${i}" aria-pressed="${sel(i)}">${esc(nm[i])}</button>`).join("")}</div>`;
     const bockChip = level ? `<span class="chip static" style="background:var(--gold);border-color:var(--gold);color:var(--gold-ink)">${DK.BOCK_NAMES[level]} ×${fmtN(Math.pow(S.bockMult, level))}</span>` : "";
     if (d.kind === "direkt") h += direktSection(S, d, nm, dcols, "Punkte");
@@ -1820,7 +1984,7 @@
         h += `<section><span class="label">Dazu</span><div class="chips">${flags.map(([k, l]) => `<button class="chip" data-act="k-flag" data-f="${k}" aria-pressed="${!!d[k]}">${l}</button>`).join("")}</div>${nul ? "" : `<p class="small muted">Ansagen und ouvert gehen nur aus der Hand. Schneider heißt: höchstens 30 Augen für die Verlierer (auch wenn der Alleinspieler im Schneider bleibt).</p>`}</section>`;
       }
       h += `<section><span class="label">Ergebnis</span><div class="seg" role="group" aria-label="Gewonnen oder verloren"><button data-act="k-won" data-v="1" aria-pressed="${d.won === true}">Gewonnen</button><button data-act="k-won" data-v="0" aria-pressed="${d.won === false}">Verloren</button></div></section>`;
-      if (S.ueberreizt) h += `<section><label class="label" for="k-reiz">Gereizt bis (freiwillig)</label><input class="input numin" id="k-reiz" data-k="reiz" inputmode="numeric" autocomplete="off" placeholder="z. B. 18" value="${esc(d.reiz)}" style="max-width:140px"><p class="small muted">Ist das Spiel weniger wert als gereizt, ist es überreizt und verloren.</p></section>`;
+      if (S.ueberreizt) h += `<section><label class="label" for="k-reiz">Gereizt bis (freiwillig)</label><input class="input numin" id="k-reiz" data-k="reiz" inputmode="numeric" autocomplete="off" placeholder="z. B. 18" value="${esc(d.reiz)}" style="max-width:140px"><div class="chips" style="margin-top:8px">${SK.REIZWERTE.map((v) => `<button class="chip" data-act="k-reiz" data-v="${v}" aria-pressed="${String(d.reiz) === String(v)}">${v}</button>`).join("")}</div><p class="small muted">Ist das Spiel weniger wert als gereizt, ist es überreizt und verloren.</p></section>`;
       if (S.kontraRe || level) h += `<section><span class="label">${S.kontraRe ? "Kontra?" : "Bock"}</span>${S.kontraRe ? `<div class="seg" role="group" aria-label="Kontra und Re"><button data-act="k-kontra" data-v="0" aria-pressed="${!d.kontra}">Kein</button><button data-act="k-kontra" data-v="1" aria-pressed="${d.kontra === 1}">Kontra ×2</button><button data-act="k-kontra" data-v="2" aria-pressed="${d.kontra === 2}">Re ×4</button></div>` : ""}${level ? `<div class="chips" style="margin-top:8px">${bockChip}</div>` : ""}</section>`;
     }
     if (S.bock && d.kind !== "direkt") {
@@ -1841,6 +2005,7 @@
     const rp = replayOf(s);
     const prev = s.games[s.games.length - 1];
     base.active = rp.next.sitting ? rp.next.table.slice() : prev && prev.active.length === 3 ? prev.active.slice() : rp.next.table.slice();
+    if (rp.next.ramschRunde) base.kind = "ramsch";
     return base;
   }
   function skatDraftGame(d) {
@@ -1881,9 +2046,12 @@
     const probs = SK.validateGame(g, nm.length, S);
     const sv = $("#d-save");
     if (sv) sv.disabled = probs.length > 0;
-    const level = draftLevel(s);
+    let level = draftLevel(s);
+    if (S.bock && S.bockArt === "beides" && g.kind !== "ramsch") level = 0;
     const sitting = nm.map((_, i) => i).filter((i) => !g.active.includes(i));
     const r = SK.evalGame(g, S, level, sitting, nm.length);
+    SK.capGame(r, S);
+    const capNote = r.capped && r.capped.length ? `<div class="small" style="color:var(--gold);font-weight:600">${capText(r, S, nm)}</div>` : "";
     const t = S.bock ? SK.bockTriggers(Object.assign({}, g, { bockHand: [] }), S, r) : [];
     const auto = $("#d-auto");
     if (auto) auto.textContent = t.length ? "Automatisch erkannt: " + t.join(", ") : "";
@@ -1903,7 +2071,7 @@
     const detail = g.kind === "spiel" && g.typ !== "null" ? `<div class="small muted">Stufen: ${esc(r.teile.join(" + "))}</div>` : "";
     const ue = r.ueberreizt ? `<div class="small" style="color:var(--neg);font-weight:600">Überreizt: gereizt bis ${g.reiz}, das Spiel zählt als verloren mit ${fmtN(r.base)}.</div>` : "";
     const sf = r.sf ? `<div class="small muted">Seeger-Fabian: ${r.sf > 0 ? "+" : "−"}${Math.abs(r.sf)}${!r.won ? ", Gegenspieler bekommen etwas gutgeschrieben" : ""}.</div>` : "";
-    el.innerHTML = `${ue}<div class="big"><b>${line}</b>${cent && r.value && S.zahlweise === "kasse" ? `<span class="num small muted">${euro(Math.abs(r.value) * cent)} je Gegenspieler</span>` : ""}</div>${detail}${parts ? `<div class="small muted">${esc(parts)}</div>` : ""}${sf}${who}`;
+    el.innerHTML = `${ue}<div class="big"><b>${line}</b>${cent && r.value && S.zahlweise === "kasse" ? `<span class="num small muted">${euro(Math.abs(r.value) * cent)} je Gegenspieler</span>` : ""}</div>${detail}${parts ? `<div class="small muted">${esc(parts)}</div>` : ""}${sf}${who}${capNote}`;
   }
 
   function updatePreview() {
@@ -2113,6 +2281,7 @@
         break;
       }
       case "bock-undo": s.bockExtra.pop(); s.updated = Date.now(); save(); render(); break;
+      case "share-img": shareImage(s); break;
       case "share": { const rp = replayOf(s); shareText(s.name, resultText(s, rp, names(s))); break; }
       case "copy": { const rp = replayOf(s); copyText(resultText(s, rp, names(s))); break; }
       case "rules-from-default": {
@@ -2189,6 +2358,15 @@
       // Eingabe-Blatt
       case "d-kind": d.kind = el.dataset.v; renderSheet(); break;
       case "d-schwarz": d.schwarz = !d.schwarz; renderSheet(); break;
+      case "d-soloart": d.soloArt = d.soloArt === el.dataset.v ? null : el.dataset.v; renderSheet(); break;
+      case "d-calc": {
+        const c = (d.calc = d.calc || { stufe: 0, ans: 0 }), k = el.dataset.k, v = +el.dataset.v;
+        c[k] = c[k] === v ? v - 1 : v; // nochmal tippen nimmt die Stufe zurück
+        if (c.ans > c.stufe && k === "stufe") c.ans = c.stufe;
+        d.tacken = String(calcTacken(c));
+        renderSheet();
+        break;
+      }
       case "d-partei": {
         const v = d.partei === el.dataset.v ? null : el.dataset.v;
         d.partei = v;
@@ -2218,8 +2396,8 @@
         renderSheet();
         break;
       }
-      case "d-tstep": { const v = Math.max(0, (Math.round(Number(d.tacken)) || 0) + +el.dataset.v); d.tacken = String(v); renderSheet(); break; }
-      case "d-tset": d.tacken = el.dataset.v; renderSheet(); break;
+      case "d-tstep": { const v = Math.max(0, (Math.round(Number(d.tacken)) || 0) + +el.dataset.v); d.tacken = String(v); d.calc = null; renderSheet(); break; }
+      case "d-tset": d.tacken = el.dataset.v; d.calc = null; renderSheet(); break;
       case "d-zus": { const id = el.dataset.id; d.zusatz[id] = Math.min(9, (d.zusatz[id] || 0) + 1); renderSheet(); break; }
       case "d-zus-reset": d.zusatz = {}; renderSheet(); break;
       case "d-free": d.zusatzFrei = Math.max(-20, Math.min(20, (d.zusatzFrei || 0) + +el.dataset.v)); renderSheet(); break;
@@ -2256,6 +2434,7 @@
         break;
       }
       case "k-won": d.won = el.dataset.v === "1"; renderSheet(); break;
+      case "k-reiz": d.reiz = String(d.reiz) === el.dataset.v ? "" : el.dataset.v; renderSheet(); break;
       case "k-kontra": d.kontra = +el.dataset.v; renderSheet(); break;
       case "k-verl": d.verlierer = +el.dataset.i; renderSheet(); break;
       case "k-dm": { const i = +el.dataset.i; d.durchmarsch = d.durchmarsch === i ? null : i; renderSheet(); break; }
@@ -2289,7 +2468,7 @@
     }
     if (el.dataset.dv != null && draft) { draft.dvals[+el.dataset.dv] = el.value; updatePreview(); return; }
     if (el.dataset.qv != null && draft) { draft.qvals[+el.dataset.qv] = el.value; updatePreview(); return; }
-    if (el.dataset.d === "tacken") { draft.tacken = el.value.replace(/[^0-9]/g, "").slice(0, 4); if (el.value !== draft.tacken) el.value = draft.tacken; updatePreview(); document.querySelectorAll('[data-act="d-tset"]').forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.v === draft.tacken))); }
+    if (el.dataset.d === "tacken") { draft.calc = null; draft.tacken = el.value.replace(/[^0-9]/g, "").slice(0, 4); if (el.value !== draft.tacken) el.value = draft.tacken; updatePreview(); document.querySelectorAll('[data-act="d-tset"]').forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.v === draft.tacken))); }
   });
 
   document.addEventListener("change", (e) => {
