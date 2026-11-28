@@ -37,6 +37,7 @@
       // Pflichtansage: einfaches Re/Kontra zählt nicht. Gegenansage ×2, dann Sub ×2, dann In ×2.
       subErlaubt: true,
       inErlaubt: true,
+      kontraAlten: true, // Kontra gewinnt → "Gegen die Alten" wird beim Eintragen automatisch angetippt
       faktoren: [], // eigene Faktoren, z. B. { id, name: "Schweinchen", mult: 2, on: true }
       zusatz: [
         { id: "fuchs", name: "Fuchs gefangen", tacken: 1, on: true },
