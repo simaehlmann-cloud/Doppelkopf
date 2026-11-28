@@ -2,7 +2,7 @@
 (function () {
   "use strict";
   const DK = window.DK;
-  const APP_VERSION = "2.14.1";
+  const APP_VERSION = "2.14.2";
   const LS_KEY = "kreuzdame.v2";
   const BK_KEY = "kreuzdame.sicherungen";
   const TRASH_DAYS = 30;
@@ -579,9 +579,42 @@
     return h;
   }
 
+  /** Kurzer Satz zum Höchstbetrag, z. B. „Höchstbetrag 5,00 € pro Spiel (Solist bis 15,00 €)“. */
+  function limitText(S) {
+    if (!S.limitEuro) return "kein Höchstbetrag";
+    const L = Math.round(S.limitEuro * 100);
+    return S.limitModus === "spiel" ? `Höchstbetrag ${euro(L)} pro Spiel (${S.aussetzerImSolo ? "Solist je Gegenspieler" : "Solist bis " + euro(L * 3)})` : `Höchstbetrag ${euro(L)} pro Abend`;
+  }
+
+  /** Namen der Regeln, die sich zwischen zwei Regelsätzen unterscheiden. */
+  const RULE_NAMES = {
+    tackenCent: "Cent pro Tacken", limitEuro: "Höchstbetrag", limitModus: "Höchstbetrag", schreibweise: "Schreibweise",
+    soloModus: "Wert eines Solos", aussetzerImSolo: "Aussetzer im Solo", subErlaubt: "Sub/In", inErlaubt: "Sub/In",
+    schwarzWertung: "Schwarz", schwarzBock: "Schwarz", kontraAlten: "Gegen die Alten", faktoren: "Faktoren", zusatz: "Zusatztacken",
+  };
+  function ruleDiffs(a, b) {
+    const out = [];
+    for (const k of Object.keys(b)) {
+      if (k === "notiz" || k === "wachHalten") continue;
+      if (JSON.stringify(a[k]) === JSON.stringify(b[k])) continue;
+      const n = RULE_NAMES[k] || (k.startsWith("bock") ? "Bock" : k.startsWith("pflicht") ? "Pflichtsolo" : "Tisch");
+      if (!out.includes(n)) out.push(n);
+    }
+    return out;
+  }
+  /** Übernimmt die abweichenden Standardregeln in einen Abend (Notiz und Bildschirm-Einstellung bleiben). */
+  function defaultsToSession(s) {
+    const S = DK.normalizeSettings(s.settings);
+    for (const k of Object.keys(DATA.defaults)) if (k !== "notiz" && k !== "wachHalten") S[k] = JSON.parse(JSON.stringify(DATA.defaults[k]));
+    s.settings = S;
+    s.updated = Date.now();
+    save({ snapshot: true });
+  }
+
   function rulesSummary(S) {
     const p = [];
     p.push(S.tackenCent ? `${fmtN(S.tackenCent)} Cent pro Tacken` : "ohne Geld");
+    if (S.tackenCent) p.push(limitText(S));
     p.push("Verdoppeln bis " + DK.dopplungsStufen(S).slice(-1)[0] + " (×" + Math.pow(2, DK.dopplungsStufen(S).length) + ")");
     const f = S.faktoren.filter((x) => x.on).map((x) => `${x.name} ×${fmtN(Number(x.mult))}`);
     if (f.length) p.push(f.join(", "));
@@ -713,7 +746,7 @@
       const out = !s.closed && nx.sitting && nx.sitting.includes(i);
       return `<div class="pcard tint ${out ? "out" : ""} ${i === leader ? "lead" : ""}" style="${pc(cols[i])}"><span class="nm">${avatar(s.playerIds[i], "sm")}<span>${esc(nm[i])}</span>${i === leader ? `<span class="crown" title="Führt">♣</span>` : ""}${!s.closed && S.showDealer && nx.dealer === i ? `<span class="badge geber">Geber</span>` : ""}${out && nx.dealer !== i ? `<span class="badge">setzt aus</span>` : ""}</span>
         <span class="pt ${cls(tot[i])}">${sgn(tot[i])}</span>${S.tackenCent ? `<span class="eur">${euro(bal[i])}</span>` : ""}</div>`;
-    }).join("") + `</div>${sh.hide ? `<p class="small muted">Nur dieser Abend. Der Übertrag ist ausgeblendet, zählt in der Abrechnung aber mit.</p>` : ""}</section>`;
+    }).join("") + `</div>${S.tackenCent && s.games.length ? `<p class="small muted">Euro: Abend gesamt${S.limitEuro ? ` · ${esc(limitText(S))}` : ""}.</p>` : ""}${sh.hide ? `<p class="small muted">Nur dieser Abend. Der Übertrag ist ausgeblendet, zählt in der Abrechnung aber mit.</p>` : ""}</section>`;
     if (!s.games.length) {
       h += `<div class="empty"><h3>Das erste Spiel wartet</h3><p class="muted">Tippe auf „Spiel eintragen“, wähle die Gewinner und trage die Tacken ein. Den Rest rechnet die App.</p></div>`;
     } else {
@@ -872,7 +905,9 @@
   }
 
   function tabRegeln(s) {
-    return sitzSection(s) + `<section><div class="note">Diese Regeln gelten nur für diesen Abend. Wenn du etwas änderst, rechnet die App alle bisherigen Spiele neu.</div>
+    const S = DK.normalizeSettings(s.settings), diff = ruleDiffs(S, DK.normalizeSettings(DATA.defaults));
+    return sitzSection(s) + `<section><div class="panel"><b>${esc(S.tackenCent ? limitText(S) : "Ohne Geld, kein Höchstbetrag")}</b></div>
+      <div class="note">Diese Regeln gelten nur für diesen Abend. Wenn du etwas änderst, rechnet die App alle bisherigen Spiele neu.${diff.length ? ` Deine Standardregeln weichen ab bei: ${esc(diff.join(", "))}.` : ""}</div>
       <div class="row"><button class="btn small" data-act="rules-from-default">Meine Standardregeln übernehmen</button><button class="btn small" data-act="rules-to-default">Als Standard speichern</button></div></section>` + settingsForm(s.settings, "abend");
   }
 
@@ -963,7 +998,11 @@
   function viewEinstellungen() {
     const bks = backups();
     const pool = DATA.players.filter((p) => !p.hidden), gone = DATA.players.filter((p) => p.hidden);
+    const D = DK.normalizeSettings(DATA.defaults);
+    // Nur der zuletzt gespielte offene Abend, damit alte, nie beendete Abende nicht stören
+    const offen = Object.values(DATA.sessions).filter((s) => !s.closed && !s.demo).sort((a, b) => (b.updated || 0) - (a.updated || 0)).slice(0, 1).map((s) => ({ s, diff: ruleDiffs(DK.normalizeSettings(s.settings), D) })).filter((x) => x.diff.length);
     return `<main class="wrap"><section><h2>Einstellungen</h2><p class="muted">Diese Regeln gelten für jeden neuen Abend. Einen laufenden Abend änderst du in seinem Reiter „Regeln“.</p></section>
+      ${offen.map(({ s, diff }) => `<div class="banner"><span>Der laufende Abend <b>${esc(s.name)}</b> rechnet noch mit anderen Regeln (${esc(diff.join(", "))}).</span><button class="btn small" data-act="defaults-to-session" data-id="${esc(s.id)}">Auch für diesen Abend übernehmen</button></div>`).join("")}
       ${settingsForm(DATA.defaults, "default")}
       <section class="sgroup"><header><h3>Spieler</h3><p class="small muted">Umbenennen ändert den Namen in allen Abenden und in der Statistik. Tippe auf den Farbpunkt, um die Farbe eines Spielers zu wechseln. ✕ löscht einen Spieler. Hat er schon mitgespielt, wird er nur aus dem Pool genommen.</p></header>
         <div class="srule wide"><div class="listed">${pool.length ? pool.map((p) => `<div class="lrow noval" style="grid-template-columns:auto auto 1fr auto">${avatar(p.id, "sm")}<button class="swatch" style="${pc(p.color)}" data-act="player-color" data-id="${esc(p.id)}" aria-label="Farbe von ${esc(p.name)}: ${COLOR_NAMES[p.color]}. Tippen für die nächste Farbe" title="${COLOR_NAMES[p.color]}"></button><input class="input" aria-label="Name von ${esc(p.name)}" data-player="${esc(p.id)}" value="${esc(p.name)}" maxlength="24">${playerInUse(p.id) ? `<button class="iconbtn" data-act="player-hide" data-id="${esc(p.id)}" aria-label="${esc(p.name)} aus dem Pool nehmen" title="Aus dem Pool nehmen">✕</button>` : `<button class="iconbtn" data-act="player-del" data-id="${esc(p.id)}" aria-label="${esc(p.name)} löschen" title="Löschen">✕</button>`}</div>`).join("") : `<p class="small muted">Noch keine Spieler. Sie kommen beim ersten Abend dazu.</p>`}</div></div>
@@ -1203,7 +1242,7 @@
     }
     const parts = r.parts.map((p) => `${p.label} ×${fmtN(p.mult)}`).join(" · ");
     const nullNote = r.base === 0 ? `<div class="small" style="font-weight:600">Nullspiel, 0 Tacken${S.bock && S.bockAuto.nullTacken ? ", löst Bock aus" : ""}${String(g.tacken).trim() === "" ? ". Das leere Feld zählt als 0." : ""}</div>` : "";
-    el.innerHTML = `${nullNote}<div class="big"><b>${fmtN(r.base)} Tacken${r.mult !== 1 ? ` × ${fmtN(r.mult)} = ${fmtN(r.value)}` : ""}</b>${cent ? `<span class="num small muted">${euro(Math.abs(r.value) * cent)} ${g.kind === "solo" ? "je Gegenspieler" : "je Spieler"}${r.capped.length ? " vor Limit" : ""}</span>` : ""}</div>
+    el.innerHTML = `${nullNote}<div class="big"><b>${fmtN(r.base)} Tacken${r.mult !== 1 ? ` × ${fmtN(r.mult)} = ${fmtN(r.value)}` : ""}</b>${cent ? `<span class="num small ${r.capped.length ? "" : "muted"}">${r.capped.length ? `<b>${euro(Math.round(S.limitEuro * 100))}</b>` : euro(Math.abs(r.value) * cent)} ${g.kind === "solo" ? "je Gegenspieler" : "je Spieler"}${r.capped.length ? ` (Limit, ohne wären es ${euro(Math.abs(r.value) * cent)})` : ""}</span>` : ""}</div>
       ${parts ? `<div class="small muted">${esc(parts)}</div>` : ""}
       <div class="small">${g.active.map((p) => `${esc(nm[p])} <b class="num ${cls(r.scores[p] || 0)}">${sgn(r.scores[p] || 0)}</b>`).join(" · ")}</div>${capNote}`;
   }
@@ -1327,7 +1366,7 @@
       case "bock-undo": s.bockExtra.pop(); s.updated = Date.now(); save(); render(); break;
       case "share": { const rp = DK.replay(s); shareText(s.name, resultText(s, rp, names(s))); break; }
       case "copy": { const rp = DK.replay(s); copyText(resultText(s, rp, names(s))); break; }
-      case "rules-from-default": s.settings = JSON.parse(JSON.stringify(DATA.defaults)); touchScope("abend"); render(); toast("Standardregeln übernommen"); break;
+      case "rules-from-default": defaultsToSession(s); render(); toast("Standardregeln übernommen"); break;
       case "rules-to-default": DATA.defaults = JSON.parse(JSON.stringify(s.settings)); save(); toast("Als Standard gespeichert"); break;
       case "list-add": {
         const S = scopeSettings(el.dataset.scope), k = el.dataset.list;
@@ -1367,6 +1406,12 @@
         break;
       }
       case "export": exportFile(); break;
+      case "defaults-to-session": {
+        const t = DATA.sessions[el.dataset.id];
+        if (!t) break;
+        defaultsToSession(t); render(); toast(`Übernommen. „${t.name}“ ist neu gerechnet.`);
+        break;
+      }
       case "trash-restore": restoreFromTrash(el.dataset.id); break;
       case "restore": { const b = backups()[+el.dataset.i]; if (b) importJSON(b.data); break; }
       // Eingabe-Blatt
