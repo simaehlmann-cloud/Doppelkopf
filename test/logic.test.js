@@ -195,3 +195,63 @@ test("Ohne Startwerte ändert sich nichts", () => {
   assert.equal(rp.start.any, false);
   assert.deepEqual(DK.money(rp), [30, 30, -30, -30]);
 });
+
+test("Sitzordnung ändern: bisherige Geber bleiben, danach neue Reihenfolge", () => {
+  const s = session([normal(), normal(), normal()]);
+  s.sitz = [{ beforeGame: 2, order: [0, 2, 1, 3], dealer: 2 }];
+  const rp = DK.replay(s);
+  assert.deepEqual(rp.results.map((r) => r.dealer), [0, 1, 2]);
+  assert.equal(rp.next.dealer, 1); // nach 2 kommt in der neuen Ordnung 1
+  assert.deepEqual(rp.next.order, [0, 2, 1, 3]);
+  assert.deepEqual(rp.totals, [9, 9, -9, -9]); // Punkte unverändert
+});
+
+test("Sitzordnung ab dem nächsten Spiel wirkt sofort auf den nächsten Geber", () => {
+  const s = session([normal()], ["A", "B", "C", "D", "E"]);
+  s.games[0].active = [1, 2, 3, 4];
+  s.sitz = [{ beforeGame: 1, order: [0, 3, 1, 2, 4], dealer: 3 }];
+  const rp = DK.replay(s);
+  assert.equal(rp.next.dealer, 3);
+  assert.deepEqual(rp.next.sitting, [3]);
+});
+
+test("Bei 6 Spielern setzt der Gegenüber des Gebers laut Sitzordnung aus", () => {
+  const s = session([], ["A", "B", "C", "D", "E", "F"]);
+  s.sitz = [{ beforeGame: 0, order: [0, 5, 1, 4, 2, 3], dealer: 0 }];
+  assert.deepEqual(DK.replay(s).next.sitting, [0, 4]);
+});
+
+test("Ungültige Sitzordnung wird ignoriert", () => {
+  const s = session([normal()]);
+  s.sitz = [{ beforeGame: 1, order: [0, 0, 1, 2], dealer: 3 }];
+  assert.equal(DK.replay(s).next.dealer, 1);
+  assert.equal(DK.validOrder([3, 1, 0, 2], 4), true);
+  assert.equal(DK.validOrder([3, 1, 0], 4), false);
+});
+
+test("Bockrunde streichen: Doppelbock wird Bock, einfacher Bock verschwindet", () => {
+  const games = [solo({ soloWon: false }), solo({ soloWon: false }), normal(), normal(), normal(), normal()];
+  const s = session(games);
+  s.bockExtra = [{ afterGame: 1, minus: true }];
+  assert.deepEqual(DK.replay(s).results.map((r) => r.level), [0, 1, 1, 1, 1, 0]);
+  const s2 = session([solo({ soloWon: false }), normal(), normal()]);
+  s2.bockExtra = [{ afterGame: 0, minus: true }];
+  const rp2 = DK.replay(s2);
+  assert.deepEqual(rp2.results.map((r) => r.level), [0, 0, 0]);
+  assert.deepEqual(rp2.next.queue, []);
+});
+
+test("Bockrunde streichen beim Anhängen nimmt die nächste Runde weg", () => {
+  const s = session([solo({ soloWon: false }), solo({ soloWon: false })], undefined, { bockModus: "anhaengen" });
+  s.bockExtra = [{ afterGame: 1, minus: true }];
+  const rp = DK.replay(s);
+  assert.equal(rp.next.queue.length, 3); // 7 Bockspiele offen, Streichen nimmt 4 weg
+  s.bockExtra = [];
+  assert.equal(DK.replay(s).next.queue.length, 7);
+});
+
+test("Streichen ohne offene Bockrunde ändert nichts", () => {
+  const s = session([normal(), normal()]);
+  s.bockExtra = [{ afterGame: 0, minus: true }];
+  assert.deepEqual(DK.replay(s).results.map((r) => r.level), [0, 0]);
+});
