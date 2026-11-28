@@ -30,7 +30,8 @@
       pflichtGeberBleibt: true,
       // Wertung
       tackenCent: 10,
-      limitEuro: 0, // Höchstbetrag, den jemand an einem Abend zahlt (0 = kein Limit)
+      limitEuro: 0, // Höchstbetrag, den jemand zahlt (0 = kein Limit)
+      limitModus: "spiel", // spiel | abend – gilt der Höchstbetrag pro Spiel oder für den ganzen Abend
       soloModus: "standard", // standard (×3) | doppelt (Spielwert ×2, dann ×3)
       schreibweise: "nullsumme", // nullsumme | nurGewinner
       aussetzerImSolo: false, // Aussetzer zählt im Solo als Gegenspieler
@@ -75,6 +76,7 @@
     out.faktoren = out.faktoren.filter((f) => !(f && (f.id === "re" || f.id === "kontra")));
     out.tackenCent = num(out.tackenCent, 0, 1000, d.tackenCent);
     out.limitEuro = num(out.limitEuro, 0, 100000, 0);
+    if (!["spiel", "abend"].includes(out.limitModus)) out.limitModus = "spiel";
     if (!["x2", "plus1", "nichts"].includes(out.schwarzWertung)) out.schwarzWertung = "x2";
     out.bockMult = num(out.bockMult, 1, 10, 2);
     out.bockMax = Math.round(num(out.bockMax, 1, 4, 2));
@@ -287,6 +289,7 @@
       r.round = Math.floor(adv / n) + 1;
       r.inRound = (adv % n) + 1;
       r.triggers = S.bock ? bockTriggers(g, S, r) : [];
+      capGame(r, S, n);
       if (S.bock) for (let k = 0; k < r.triggers.length; k++) addBockRound(queue, n, S);
       const advance = !(g.pflicht && S.pflichtGeberBleibt);
       r.advance = advance;
@@ -323,6 +326,33 @@
         plannedDone: planned > 0 && round > planned,
       },
     };
+  }
+
+  /**
+   * Höchstbetrag pro Spiel: kein Verlierer gibt in einem Spiel mehr ab als das Limit (in Tacken umgerechnet).
+   * Was dadurch fehlt, wird bei den Gewinnern des Spiels im Verhältnis gekürzt. Setzt r.capped und r.uncapped.
+   */
+  function capGame(r, S, n) {
+    r.capped = [];
+    const cent = Number(S.tackenCent) || 0;
+    const L = Number(S.limitEuro) || 0;
+    if (!L || !cent || S.limitModus !== "spiel") return;
+    const Lt = (L * 100) / cent;
+    const keys = Object.keys(r.scores).map(Number);
+    // Bei "nur Gewinner" zählt jedes Spiel gegen den Durchschnitt aller Spieler
+    const avg = S.schreibweise === "nurGewinner" ? keys.reduce((a, p) => a + r.scores[p], 0) / (n || 1) : 0;
+    const z = {};
+    for (const p of keys) z[p] = r.scores[p] - avg;
+    let cut = 0;
+    for (const p of keys) if (z[p] < -Lt - 1e-9) { cut += -Lt - z[p]; z[p] = -Lt; r.capped.push(p); }
+    if (!cut) return;
+    const W = keys.reduce((a, p) => a + (z[p] > 0 ? z[p] : 0), 0);
+    if (W <= 0) { r.capped = []; return; }
+    r.uncapped = Object.assign({}, r.scores);
+    for (const p of keys) {
+      if (z[p] > 0) z[p] -= (cut * z[p]) / W;
+      r.scores[p] = Math.round((z[p] + avg) * 100) / 100;
+    }
   }
 
   /** Ist das eine gültige Sitzordnung (jeder Spieler genau einmal)? */
@@ -363,7 +393,8 @@
   }
   /** Geld eines durchgerechneten Abends (inklusive Übertrag). */
   function money(rp) {
-    return capBalances(balances(rp.totals, rp.S, rp.start.cents), rp.S);
+    const b = balances(rp.totals, rp.S, rp.start.cents);
+    return rp.S.limitModus === "spiel" ? b.map((v) => Math.round(v)) : capBalances(b, rp.S);
   }
 
   /**
@@ -389,7 +420,7 @@
   /** Wer hat das Limit erreicht? */
   function capped(rp) {
     const L = Math.round((Number(rp.S.limitEuro) || 0) * 100);
-    if (!L) return [];
+    if (!L || rp.S.limitModus === "spiel") return [];
     return balances(rp.totals, rp.S, rp.start.cents).map((v, i) => (Math.round(v) < -L ? i : -1)).filter((i) => i >= 0);
   }
 
@@ -457,7 +488,7 @@
   }
 
   const api = {
-    BOCK_NAMES, AUTO_TRIGGERS, uid, dopplungsStufen, dopplungen, defaultSettings, normalizeSettings, sitOut, validOrder, baseTacken, capBalances, capped, direktScores,
+    BOCK_NAMES, AUTO_TRIGGERS, uid, dopplungsStufen, dopplungen, defaultSettings, normalizeSettings, sitOut, validOrder, baseTacken, capBalances, capped, capGame, direktScores,
     evalGame, bockTriggers, replay, balances, money, startValues, transfers, pflichtOffen, validateGame, euro,
   };
   if (typeof module !== "undefined" && module.exports) module.exports = api;

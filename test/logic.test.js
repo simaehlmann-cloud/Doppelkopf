@@ -274,12 +274,12 @@ test("Direkt eintragen in Euro wird mit dem Tackenwert umgerechnet", () => {
 });
 
 test("Höchstbetrag: niemand zahlt mehr, Gewinner bekommen anteilig weniger", () => {
-  const S = DK.normalizeSettings({ limitEuro: 5 });
+  const S = DK.normalizeSettings({ limitEuro: 5, limitModus: "abend" });
   const out = DK.capBalances([900, 300, -730, -470], S);
   assert.deepEqual(out.slice(2), [-500, -470]);
   assert.equal(out.reduce((a, b) => a + b, 0), 0);
   assert.equal(out[0], 900 - Math.round((230 * 900) / 1200));
-  const s = session([normal({ tacken: 80 })], undefined, { limitEuro: 5 });
+  const s = session([normal({ tacken: 80 })], undefined, { limitEuro: 5, limitModus: "abend" });
   const rp = DK.replay(s);
   assert.deepEqual(DK.money(rp), [500, 500, -500, -500]);
   assert.deepEqual(DK.capped(rp), [2, 3]);
@@ -305,4 +305,25 @@ test("Direkt eingetragen mit „Löst Bock aus“ startet eine Bockrunde", () =>
   assert.deepEqual(rp.results.map((r) => r.level), [0, 1, 1]);
   const rp2 = DK.replay(session([Object.assign({}, d, { bock: false }), normal()]));
   assert.equal(rp2.results[1].level, 0);
+});
+
+test("Höchstbetrag pro Spiel: jedes Spiel einzeln gedeckelt, Standard ist pro Spiel", () => {
+  assert.equal(DK.normalizeSettings({}).limitModus, "spiel");
+  // 10 Cent pro Tacken, Limit 5 € = 50 Tacken pro Spiel
+  const s = session([normal({ tacken: 80 }), normal({ tacken: 30 })], undefined, { limitEuro: 5 });
+  const rp = DK.replay(s);
+  assert.deepEqual(rp.results[0].capped, [2, 3]);
+  assert.deepEqual(rp.results[0].scores, { 0: 50, 1: 50, 2: -50, 3: -50 });
+  assert.deepEqual(rp.results[1].capped, []);
+  assert.deepEqual(rp.totals, [80, 80, -80, -80]);
+  assert.deepEqual(DK.money(rp), [800, 800, -800, -800]); // pro Abend wäre bei 5 € Schluss
+  assert.deepEqual(DK.capped(rp), []);
+  // Solo verloren: Solist zahlt maximal 5 €, Gegner bekommen je ein Drittel
+  const so = session([{ kind: "solo", soloist: 0, soloWon: false, tacken: 30, active: [0, 1, 2, 3] }], undefined, { limitEuro: 5 });
+  const r = DK.replay(so).results[0];
+  assert.deepEqual(r.capped, [0]);
+  assert.equal(r.scores[0], -50);
+  assert.ok(Math.abs(r.scores[1] + r.scores[2] + r.scores[3] - 50) < 0.02);
+  // ohne Limit bleibt alles unverändert
+  assert.deepEqual(DK.replay(session([normal({ tacken: 80 })])).results[0].scores, { 0: 80, 1: 80, 2: -80, 3: -80 });
 });
