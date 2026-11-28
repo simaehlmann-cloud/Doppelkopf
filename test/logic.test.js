@@ -390,3 +390,19 @@ test("Nullspiel: leeres Feld zählt als 0, ohne Gewinner nur bei ausdrücklich 0
   assert.ok(rp.results[0].triggers.length >= 1);
   assert.deepEqual(rp.totals, [0, 0, 0, 0]);
 });
+
+test("3.1.1: Gegenansage braucht Re oder Kontra, sonst ginge die Bockrunde verloren", () => {
+  const S = DK.normalizeSettings({});
+  const g = { kind: "normal", active: [0, 1, 2, 3], winners: [2, 3], tacken: 3, dopplungen: 1 };
+  assert.ok(DK.parteiNoetig(g, S));
+  assert.match(DK.validateGame(g, 4, S).join(" "), /Re oder Kontra/);
+  assert.deepEqual(DK.validateGame(Object.assign({}, g, { partei: "kontra" }), 4, S), []);
+  assert.deepEqual(DK.validateGame(Object.assign({}, g, { partei: "re" }), 4, S), []);
+  // ohne Verdoppelung, ohne Bock oder mit „immer“ bleibt es freiwillig
+  assert.deepEqual(DK.validateGame(Object.assign({}, g, { dopplungen: 0 }), 4, S), []);
+  assert.deepEqual(DK.validateGame(g, 4, DK.normalizeSettings({ bock: false })), []);
+  assert.deepEqual(DK.validateGame(g, 4, DK.normalizeSettings({ bockGegenansage: "immer" })), []);
+  // Solo und Nullspiel ohne Gewinner brauchen keine Partei
+  assert.deepEqual(DK.validateGame({ kind: "solo", active: [0, 1, 2, 3], soloist: 0, soloWon: true, tacken: 2, dopplungen: 1 }, 4, S), []);
+  assert.deepEqual(DK.validateGame({ kind: "normal", active: [0, 1, 2, 3], winners: [], tacken: 0, dopplungen: 1 }, 4, S), []);
+});

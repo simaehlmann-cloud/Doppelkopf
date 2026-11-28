@@ -335,3 +335,7 @@ a.teaser:hover{border-color:var(--accent)}
 .legal #legal-body .stand{color:var(--muted);font-size:.9rem}
 .legal #legal-body address{font-style:normal}
 .legal #legal-body a{color:var(--accent)}
+/* 3.1.1: Pflichtfeld-Hinweis und Regel-Hinweis im Kopf */
+.label .need{color:var(--neg,#c0392b);font-weight:700;text-transform:none;letter-spacing:0}
+.label .okhint{font-weight:500;text-transform:none;letter-spacing:0;opacity:.75}
+.status button.st{font:inherit;font-size:.85rem;cursor:pointer;text-decoration:none}

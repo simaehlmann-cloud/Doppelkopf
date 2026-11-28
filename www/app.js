@@ -5,7 +5,7 @@
   const SK = window.SK;
   const QS = window.QS;
   const KL = window.KL;
-  const APP_VERSION = "3.1.0";
+  const APP_VERSION = "3.1.1";
   const LS_KEY = "kreuzdame.v2";
   const BK_KEY = "kreuzdame.sicherungen";
   const TRASH_DAYS = 30;
@@ -543,7 +543,21 @@
   });
   const current = () => (route === "abend" ? DATA.sessions[routeArg] : null);
 
+  let rendering = false;
   function render() {
+    // Ein Feld, das beim Neuzeichnen den Fokus verliert, löst „change“ und damit ein zweites render() aus.
+    // Darum vorher den Fokus lösen und ein verschachteltes render() überspringen.
+    if (rendering) return;
+    rendering = true;
+    try {
+      const fa = document.activeElement;
+      if (fa && fa !== document.body && $("#app").contains(fa) && /^(INPUT|TEXTAREA|SELECT)$/.test(fa.tagName)) fa.blur();
+      renderNow();
+    } finally {
+      rendering = false;
+    }
+  }
+  function renderNow() {
     document.querySelectorAll("[data-nav]").forEach((a) => {
       const on = a.dataset.nav === route || ((route === "neu" || route === "abend") && a.dataset.nav === "start") || ((route === "datenschutz" || route === "impressum") && a.dataset.nav === "hilfe");
       if (on) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current");
@@ -1047,6 +1061,8 @@
       if (S.showDealer) h += `<span class="st">Geber <b>${esc(nm[nx.dealer])}</b></span>`;
       if (n > (isSkat(s) ? 3 : 4)) h += `<span class="st">Setzt aus <b>${nx.sitting ? nx.sitting.map((i) => esc(nm[i])).join(", ") : "von Hand wählen"}</b></span>`;
       if (nx.level) h += `<span class="st bock">Nächstes Spiel <b>${DK.BOCK_NAMES[nx.level]} ×${fmtN(Math.pow(S.bockMult, nx.level))}</b></span>`;
+      const diff = ruleDiffs(S, kernel(s).normalizeSettings(isSkat(s) ? DATA.skatDefaults : DATA.defaults));
+      if (diff.length && !s.demo) h += `<button class="st linkbtn" data-act="tab" data-tab="regeln">Eigene Regeln: <b>${esc(diff.join(", "))}</b></button>`;
     }
     h += `</div>${!s.closed ? bockBar(S, nx.queue) : ""}</div></div><div class="tabbar"><div class="wrap"><div class="tabs" role="tablist">` +
       [["stand", "Stand"], ["spiele", `Spiele (${s.games.length})`], ["abrechnung", "Abrechnung"], ["regeln", "Regeln"]]
@@ -1471,6 +1487,30 @@
     if (scope === "abend") { const s = current(); if (s) s.updated = Date.now(); }
     save();
   }
+  /** Der zuletzt gespielte offene Abend dieser Spielart (alte, nie beendete Abende zählen nicht). */
+  function offenerAbend(skat) {
+    return Object.values(DATA.sessions).filter((s) => !s.closed && !s.demo && !isSchnell(s) && isSkat(s) === skat).sort((a, b) => (b.updated || 0) - (a.updated || 0))[0] || null;
+  }
+  /** Nach einer Änderung der Standardregeln: Läuft ein Abend mit anderem Wert, gleich fragen, ob er ihn auch bekommt. */
+  function askForSession(scope, key) {
+    if (scope !== "default" && scope !== "skat") return;
+    const skat = scope === "skat", s = offenerAbend(skat);
+    if (!s) return;
+    const K = skat ? SK : DK, D = K.normalizeSettings(skat ? DATA.skatDefaults : DATA.defaults), S = K.normalizeSettings(s.settings);
+    if (JSON.stringify(S[key]) === JSON.stringify(D[key])) return;
+    toast(`Gilt ab dem nächsten Abend. Der laufende Abend „${s.name}“ hat noch die alte Regel.`, { label: "Auch dort", ms: 9000, run: () => {
+      if (guard(s)) return;
+      const old = s.settings;
+      s.settings = Object.assign({}, S, { [key]: JSON.parse(JSON.stringify(D[key])) });
+      // Höchstbetrag und Art des Höchstbetrags gehören zusammen
+      if (key === "limitEuro" || key === "limitModus") { s.settings.limitEuro = D.limitEuro; if (!skat) s.settings.limitModus = D.limitModus; }
+      s.settings = K.normalizeSettings(s.settings);
+      s.updated = Date.now();
+      save({ snapshot: true });
+      render();
+      toast(`Für „${s.name}“ übernommen, alle Spiele neu gerechnet`, { label: "Rückgängig", run: () => { s.settings = old; s.updated = Date.now(); save(); render(); } });
+    } });
+  }
 
   /* ---------- Statistik ---------- */
   /** Wie oft hat Re bzw. Kontra gewonnen (nur Spiele, bei denen die Partei angetippt wurde)? */
@@ -1641,7 +1681,7 @@
         <section><span class="label">Wer hat das Solo gespielt?</span><div class="chips">${d.active.map((i) => `<button class="chip win pchip" style="${pc(dcols[i])}" data-act="d-soloist" data-i="${i}" aria-pressed="${d.soloist === i}">${esc(nm[i])}</button>`).join("")}</div>
         ${S.pflichtsolo ? `<label class="row" style="justify-content:space-between"><span>Pflichtsolo${S.pflichtGeberBleibt ? " (Geber gibt danach noch einmal)" : ""}</span><span class="switch"><input type="checkbox" data-d="pflicht" ${d.pflicht ? "checked" : ""}><span></span></span></label>` : ""}</section>`;
     } else {
-      h += `<section><span class="label">Welche Partei hat gewonnen?</span><div class="seg" role="group" aria-label="Re oder Kontra"><button data-act="d-partei" data-v="re" aria-pressed="${d.partei === "re"}">Re</button><button data-act="d-partei" data-v="kontra" aria-pressed="${d.partei === "kontra"}">Kontra</button></div></section>
+      h += `<section><span class="label">Welche Partei hat gewonnen?${DK.parteiNoetig(d, S) ? ` <span class="${d.partei ? "okhint" : "need"}">Pflicht, weil verdoppelt</span>` : ""}</span><div class="seg" role="group" aria-label="Re oder Kontra"><button data-act="d-partei" data-v="re" aria-pressed="${d.partei === "re"}">Re</button><button data-act="d-partei" data-v="kontra" aria-pressed="${d.partei === "kontra"}">Kontra</button></div></section>
         <section><span class="label">Wer hat gewonnen?</span><div class="chips">${d.active.map((i) => `<button class="chip win pchip" style="${pc(dcols[i])}" data-act="d-winner" data-i="${i}" aria-pressed="${d.winners.includes(i)}">${esc(nm[i])}</button>`).join("")}</div></section>`;
     }
     if (!direkt) {
@@ -1919,6 +1959,7 @@
     // Überreizt: das Ergebnis steht fest, auch wenn „gewonnen“ angetippt war
     if (isSkat(s) && g.kind === "spiel" && SK.spielwert(g, KS).ueberreizt) g.won = false;
     const idx = draft.editIndex;
+    const before = idx != null ? s.games[idx] : null;
     if (idx != null) s.games[idx] = g; else s.games.push(g);
     s.updated = Date.now();
     save();
@@ -1927,7 +1968,21 @@
     const rp = replayOf(s);
     const r = rp.results[idx != null ? idx : rp.results.length - 1];
     if (probeNeu) toast(`Gespeichert. Dein Gratisabend läuft jetzt, ${KL.PROBE_STUNDEN} Stunden lang oder bis ihr ihn beendet.`, { label: "OK", ms: 9000, run: () => {} });
-    else toast(idx != null ? "Geändert. Alles ist neu gerechnet." : r && r.triggers.length ? "Gespeichert. Bockrunde kommt!" : "Gespeichert");
+    else toast(idx != null ? "Geändert. Alles ist neu gerechnet." : r && r.triggers.length ? "Gespeichert. Bockrunde kommt!" : "Gespeichert", { label: "Rückgängig", run: () => undoSave(s, g, before) });
+  }
+  /** Nimmt das gerade gespeicherte Spiel zurück (neues Spiel weg, geändertes Spiel wie vorher). */
+  function undoSave(s, g, before) {
+    const i = s.games.indexOf(g);
+    if (i < 0) return;
+    if (before) s.games[i] = before;
+    else {
+      s.games.splice(i, 1);
+      s.bockExtra = (s.bockExtra || []).filter((e) => e.afterGame < i);
+    }
+    s.updated = Date.now();
+    save();
+    render();
+    toast(before ? "Änderung zurückgenommen" : "Spiel zurückgenommen");
   }
   function deleteGame(s, idx) {
     const why = lockOf(s);
@@ -2084,11 +2139,12 @@
         S[k].push(item);
         touchScope(el.dataset.scope);
         render();
+        askForSession(el.dataset.scope, k);
         const inp = document.querySelector(`[data-list="${k}"][data-i="${S[k].length - 1}"][data-f="name"]`);
         if (inp) { inp.focus(); inp.select(); }
         break;
       }
-      case "list-del": { const S = scopeSettings(el.dataset.scope); S[el.dataset.list].splice(+el.dataset.i, 1); touchScope(el.dataset.scope); render(); break; }
+      case "list-del": { const S = scopeSettings(el.dataset.scope); S[el.dataset.list].splice(+el.dataset.i, 1); touchScope(el.dataset.scope); render(); askForSession(el.dataset.scope, el.dataset.list); break; }
       case "player-color": {
         const p = DATA.players.find((x) => x.id === el.dataset.id);
         if (p) {
@@ -2278,6 +2334,7 @@
       }
       touchScope(el.dataset.scope);
       render();
+      askForSession(el.dataset.scope, el.dataset.list);
       return;
     }
     if ((el.dataset.set || el.dataset.list) && el.dataset.scope === "abend" && guard(current())) return;
@@ -2293,6 +2350,7 @@
       Object.assign(S, scopeKernel(el.dataset.scope).normalizeSettings(S));
       touchScope(el.dataset.scope);
       if (key !== "notiz") render();
+      if (key !== "notiz" && key !== "wachHalten") askForSession(el.dataset.scope, key.split(".")[0]);
     }
   });
 
