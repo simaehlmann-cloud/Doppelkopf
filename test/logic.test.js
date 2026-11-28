@@ -285,3 +285,24 @@ test("Höchstbetrag: niemand zahlt mehr, Gewinner bekommen anteilig weniger", ()
   assert.deepEqual(DK.capped(rp), [2, 3]);
   assert.deepEqual(DK.capBalances([900, -900], DK.normalizeSettings({})), [900, -900]);
 });
+
+test("Schwarz: Standard ×2 ohne Bock, einstellbar +1 oder mit Bock", () => {
+  const r = DK.evalGame(normal({ tacken: 3, schwarz: true }), S(), 0, []);
+  assert.equal(r.value, 6);
+  assert.deepEqual(DK.bockTriggers(normal({ schwarz: true }), S(), r), []);
+  const S2 = DK.normalizeSettings({ schwarzWertung: "plus1", schwarzBock: true });
+  const r2 = DK.evalGame(normal({ tacken: 3, schwarz: true }), S2, 0, []);
+  assert.equal(r2.value, 4);
+  assert.deepEqual(DK.bockTriggers(normal({ schwarz: true }), S2, r2), ["Schwarz"]);
+  assert.equal(DK.evalGame(solo({ tacken: 2, schwarz: true }), S(), 0, []).scores[0], 12);
+  assert.equal(DK.normalizeSettings({ schwarzWertung: "quatsch" }).schwarzWertung, "x2");
+});
+
+test("Direkt eingetragen mit „Löst Bock aus“ startet eine Bockrunde", () => {
+  const d = { kind: "direkt", active: [0, 1, 2, 3], direkt: { 0: 2, 1: -2 }, unit: "tacken", bock: true };
+  const rp = DK.replay(session([d, normal(), normal()]));
+  assert.equal(rp.results[0].triggers.length, 1);
+  assert.deepEqual(rp.results.map((r) => r.level), [0, 1, 1]);
+  const rp2 = DK.replay(session([Object.assign({}, d, { bock: false }), normal()]));
+  assert.equal(rp2.results[1].level, 0);
+});
