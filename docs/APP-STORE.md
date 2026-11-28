@@ -42,7 +42,8 @@ In Xcode:
 3. Oben als Ziel **Any iOS Device (arm64)** wählen.
 4. Menü **Product → Archive**. Nach dem Bauen öffnet sich der Organizer.
 5. **Distribute App → App Store Connect → Upload**, dann die Vorschläge bestätigen.
-6. Nach etwa 10 bis 30 Minuten erscheint der Build in App Store Connect unter *TestFlight*. Dort kannst du ihn erst selbst auf dem iPhone testen (TestFlight-App).
+6. Vor dem ersten Upload einmalig: **+ Capability → In-App Purchase** (für die Vollversion, siehe [VOLLVERSION.md](VOLLVERSION.md)).
+7. Nach etwa 10 bis 30 Minuten erscheint der Build in App Store Connect unter *TestFlight*. Dort kannst du ihn erst selbst auf dem iPhone testen (TestFlight-App).
 
 ## Store-Eintrag (App Store Connect → App → Version)
 
@@ -59,6 +60,10 @@ In Xcode:
 > • Eure Hausregeln: eigene Faktoren, Zusatztacken und Bock-Auslöser
 > • Für 4 bis 6 Spieler, Geber und Aussetzer werden mitgezählt
 >
+> • Schnelles Spiel: Namen eintragen, Beträge eingeben, fertig, für jedes Spiel
+>
+> Ein Abend ist gratis. Die Vollversion ist ein Einmalkauf ohne Abo.
+>
 > Alle Daten bleiben auf deinem Gerät. Kein Konto, keine Werbung, kein Tracking.
 
 **Schlüsselwörter** (max. 100 Zeichen): `Doppelkopf,Doko,Spielblock,Kartenspiel,Bock,Tacken,Abrechnung,Skat,Punkte,Block`
@@ -69,7 +74,9 @@ In Xcode:
 
 **Bildschirmfotos:** mindestens drei Bilder für das 6,9-Zoll-iPhone (1320 × 2868), z. B. Stand, Spielblock und Abrechnung. Am einfachsten im Simulator „iPhone 17 Pro Max“ mit *⌘S* aufnehmen.
 
-**Hinweis für die Prüfung:** „Die App ist ein Punkteblock für das Kartenspiel Doppelkopf. Es gibt kein Konto und keine Geldeinsätze in der App. Zum Ausprobieren auf der Startseite ‚Beispielabend ansehen‘ antippen.“
+**Hinweis für die Prüfung:** „Die App ist ein Punkteblock für das Kartenspiel Doppelkopf. Es gibt kein Konto und keine Geldeinsätze in der App. Zum Ausprobieren auf der Startseite ‚Beispielabend ansehen‘ antippen. Ein eigener Abend ist gratis, danach schaltet der Einmalkauf ‚Vollversion‘ alles frei (Einstellungen → Vollversion, dort auch ‚Käufe wiederherstellen‘).“
+
+**In-App-Kauf:** Die Vollversion muss in App Store Connect angelegt und mit der Version eingereicht werden. Schritt für Schritt in [VOLLVERSION.md](VOLLVERSION.md).
 
 Dann **Zur Prüfung einreichen**. Die Prüfung dauert meist ein bis drei Tage.
 

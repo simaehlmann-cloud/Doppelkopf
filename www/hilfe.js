@@ -28,6 +28,7 @@
       <li><b>Mitlesen:</b> Im Reiter „Stand“ seht ihr, wer vorne liegt, wer gibt, wer aussetzt und ob Bock ist. Der Reiter „Spiele“ ist der Spielblock wie auf Papier.</li>
       <li><b>Korrigieren:</b> Im Spielblock auf ein Spiel tippen, ändern oder löschen. Alles danach wird sofort neu gerechnet. Gelöschtes liegt 30 Tage im Papierkorb (Einstellungen).</li>
       <li><b>Abrechnen:</b> „Abend beenden“ zeigt die Abrechnung mit „Wer zahlt wem?“. Mit „Ergebnis teilen“ geht sie z. B. per WhatsApp an die Runde.</li>
+      <li><b>Schnelles Spiel:</b> Für jedes Spiel ohne Regelwerk. Auf der Startseite „Schnelles Spiel“, Namen eintragen, dann pro Spiel nur die Beträge je Spieler (Punkte oder Euro). Bock und Bockrunden gehen per Antippen. Am Ende „Spiel beenden“ für die Abrechnung.</li>
       <li><b>Sichern:</b> Die Daten liegen nur auf diesem Gerät. Speichert ab und zu eine Sicherungsdatei (Einstellungen → Sicherung), z. B. in eure Cloud oder per Nachricht an euch selbst. Damit zieht ihr auch auf ein neues Handy um.</li>
     </ol>
     <p class="small muted">Regeln für einen laufenden Abend ändert ihr in dessen Reiter „Regeln“. Die App rechnet dann alle Spiele dieses Abends neu. Die Standardregeln für neue Abende stehen unter „Einstellungen“, getrennt für Doppelkopf und Skat.</p>
@@ -75,6 +76,8 @@
       <p>Ihr tragt die <b>Tacken</b> ein, die das Spiel bringt. Pflichtansage: Ein einfaches Re oder Kontra zählt nicht. Jeder Druck auf „×2“ verdoppelt: Gegenansage ×2, Sub ×4, In ×8. Dazu kommen Zusatztacken, eigene Faktoren, Schwarz und Bock. Gewinner bekommen den Wert, Verlierer zahlen ihn. Der Solist bekommt bzw. zahlt das Dreifache. Euro = Tacken × Cent pro Tacken, auf Wunsch mit Höchstbetrag pro Spiel oder Abend.</p></details>
     <details><summary>Skat</summary>
       <p>Die App rechnet den Spielwert aus Spiel, Spitzen und Extras und zieht bei verlorenen Spielen doppelt ab. Je nach Einstellung schreibt sie wie auf der <b>Skatliste</b> (nur der Alleinspieler bekommt Punkte, wahlweise nach Seeger-Fabian) oder der Alleinspieler <b>kassiert von jedem Gegner</b>. Bei der Liste wird am Ende so abgerechnet, dass jeder jedem die Differenz der Punkte zahlt (oder gegen den Durchschnitt). Euro = Punkte × Cent pro Punkt.</p></details>
+    <details><summary>Schnelles Spiel</summary>
+      <p>Die App zählt die eingetragenen Beträge zusammen. Bei Bock zählt das Spiel mehrfach (Bock ×2, Doppelbock ×4). „Löst Bockrunde aus“ macht die nächsten Spiele, so viele wie Spieler, zu Bockspielen. Die Stufe eines Spiels könnt ihr auch von Hand setzen. Abgerechnet wird gegen den Durchschnitt: Ist die Summe aller Stände 0, zahlt jeder genau seinen Stand. Tragt ihr nur Gewinne ein, zahlt jeder die Differenz zum Durchschnitt.</p></details>
     <details><summary>Übertrag, Direkt und Limit</summary>
       <p>Ein Stand vom letzten Abend lässt sich als Übertrag eintragen. „Direkt“ trägt Beträge pro Spieler ohne Rechnung ein, etwa für Sonderfälle. Mit einem Höchstbetrag zahlt niemand mehr, und die Gewinner bekommen anteilig weniger.</p></details>
   </section>
@@ -82,6 +85,7 @@
   <section id="h-fragen"><h2>Häufige Fragen</h2>
     <details><summary>Wo sind meine Daten?</summary><p>Nur auf diesem Gerät. Es gibt kein Konto und keinen Server. Darum ist die Sicherungsdatei wichtig, wenn ihr das Handy wechselt oder die Browserdaten löscht.</p></details>
     <details><summary>Ich habe aus Versehen etwas gelöscht.</summary><p>Gelöschte Spiele und Abende liegen 30 Tage im Papierkorb (Einstellungen → Papierkorb). Außerdem legt die App automatisch Sicherungen der letzten Stände an.</p></details>
+    <details><summary>Was kostet Kreuzdame?</summary><p>Im Browser ist alles kostenlos. In den Apps aus dem Play Store und App Store ist ein Abend gratis, danach gibt es die Vollversion als einmaligen Kauf für 3,99 € (kein Abo). Der Gratisabend beginnt mit dem ersten gespeicherten Spiel und läuft 12 Stunden oder bis ihr ihn beendet. Löschen oder Abbrechen gibt ihn nicht wieder frei. Eingetragene Abende bleiben immer sichtbar. Auf einem neuen Handy holt „Käufe wiederherstellen“ (Einstellungen → Vollversion) den Kauf zurück.</p></details>
     <details><summary>Wir spielen mit anderen Regeln.</summary><p>Fast alles lässt sich unter „Einstellungen“ anpassen, für Doppelkopf und Skat getrennt. Was die App nicht rechnen muss, passt in die Hausregeln-Notiz.</p></details>
   </section>
 

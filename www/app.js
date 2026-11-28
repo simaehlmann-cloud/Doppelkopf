@@ -3,7 +3,9 @@
   "use strict";
   const DK = window.DK;
   const SK = window.SK;
-  const APP_VERSION = "3.0.1";
+  const QS = window.QS;
+  const KL = window.KL;
+  const APP_VERSION = "3.1.0";
   const LS_KEY = "kreuzdame.v2";
   const BK_KEY = "kreuzdame.sicherungen";
   const TRASH_DAYS = 30;
@@ -17,7 +19,7 @@
   /* ---------- Daten ---------- */
   let DATA = emptyData();
   function emptyData() {
-    return { version: 2, players: [], defaults: DK.defaultSettings(), skatDefaults: SK.defaultSettings(), sessions: {}, trash: [], lastExport: 0, view: { block: "laufend" } };
+    return { version: 2, players: [], defaults: DK.defaultSettings(), skatDefaults: SK.defaultSettings(), schnellDefaults: QS.defaultSettings(), sessions: {}, trash: [], lastExport: 0, view: { block: "laufend" } };
   }
   function normalize(d) {
     const out = Object.assign(emptyData(), d || {});
@@ -31,6 +33,7 @@
     for (const p of out.players) if (!(p.color >= 0 && p.color < NCOL)) p.color = freeColor(out.players.filter((x) => x !== p && x.color >= 0).map((x) => x.color));
     out.defaults = DK.normalizeSettings(out.defaults);
     out.skatDefaults = SK.normalizeSettings(out.skatDefaults);
+    out.schnellDefaults = QS.normalizeSettings(out.schnellDefaults);
     out.sessions = out.sessions && typeof out.sessions === "object" && !Array.isArray(out.sessions) ? out.sessions : {};
     // Kaputte Abende (z. B. aus einer beschädigten Datei) würden die ganze App lahmlegen.
     // Sie werden nicht gelöscht, sondern beiseitegelegt und bleiben in Sicherungsdateien erhalten.
@@ -50,8 +53,8 @@
     out.view = { block: out.view && out.view.block === "einzel" ? "einzel" : "laufend" };
     out.migr = Array.isArray(out.migr) ? out.migr.filter((x) => typeof x === "string") : [];
     for (const s of Object.values(out.sessions)) {
-      if (s.game !== "skat") delete s.game;
-      s.settings = s.game === "skat" ? SK.normalizeSettings(s.settings) : DK.normalizeSettings(s.settings);
+      if (s.game !== "skat" && s.game !== "schnell") delete s.game;
+      s.settings = kernel(s).normalizeSettings(s.settings);
       s.games = Array.isArray(s.games) ? s.games.filter((g) => g && typeof g === "object") : [];
       for (const g of s.games) if (!Array.isArray(g.active)) g.active = [];
       if (!(s.startDealer >= 0 && s.startDealer < s.players.length)) s.startDealer = 0;
@@ -123,16 +126,24 @@
     return s.players.map((_, i) => playerName(s, i));
   }
 
-  /* ---------- Doppelkopf oder Skat ---------- */
+  /* ---------- Doppelkopf, Skat oder schnelles Spiel ---------- */
   const isSkat = (s) => !!(s && s.game === "skat");
-  const kernel = (s) => (isSkat(s) ? SK : DK);
+  const isSchnell = (s) => !!(s && s.game === "schnell");
+  /** "doppelkopf", "skat" oder "schnell" */
+  const gameOf = (s) => (isSkat(s) ? "skat" : isSchnell(s) ? "schnell" : "doppelkopf");
+  const kernel = (s) => (isSkat(s) ? SK : isSchnell(s) ? QS : DK);
   const replayOf = (s) => kernel(s).replay(s);
-  const moneyOf = (rp) => (rp.skat ? SK.money(rp) : DK.money(rp));
-  const cappedOf = (rp) => (rp.skat ? SK.capped(rp) : DK.capped(rp));
-  const balancesOf = (rp, totals, cents) => (rp.skat ? SK.balances(totals, rp.S, cents) : DK.balances(totals, rp.S, cents));
-  /** Einheit der Punkte: Doppelkopf zählt Tacken, Skat Punkte. */
-  const unitOf = (s) => (isSkat(s) ? "Punkte" : "Tacken");
-  const GAME_NAMES = { doppelkopf: "Doppelkopf", skat: "Skat" };
+  const rpKernel = (rp) => (rp.skat ? SK : rp.schnell ? QS : DK);
+  const moneyOf = (rp) => rpKernel(rp).money(rp);
+  const cappedOf = (rp) => rpKernel(rp).capped(rp);
+  const balancesOf = (rp, totals, cents) => rpKernel(rp).balances(totals, rp.S, cents);
+  /** Schnelles Spiel in Euro: Die Stände sind Cent und werden als Euro angezeigt. */
+  const isEuroSchnell = (s) => isSchnell(s) && QS.normalizeSettings(s.settings).einheit === "euro";
+  /** Einheit der Punkte: Doppelkopf zählt Tacken, Skat und schnelles Spiel Punkte. */
+  const unitOf = (s) => (isEuroSchnell(s) ? "Euro" : isSkat(s) || isSchnell(s) ? "Punkte" : "Tacken");
+  /** Ein Stand mit Vorzeichen, beim schnellen Spiel in Euro als „+1,30“. */
+  const fmtPt = (s, v) => (isEuroSchnell(s) ? (v > 0 ? "+" : "") + euro(v).replace(" €", "") : sgn(v));
+  const GAME_NAMES = { doppelkopf: "Doppelkopf", skat: "Skat", schnell: "Schnelles Spiel" };
 
   function load() {
     try {
@@ -233,6 +244,198 @@
     }
     nativeRestorePending = false;
   }
+  /* ---------- Vollversion und Gratisabend ---------- */
+  // Nur die Apps aus dem Play Store und App Store verkaufen die Vollversion. Im Browser ist alles frei.
+  // Die Lizenz liegt getrennt von den Spieldaten: nicht in Sicherungsdateien, nicht im Papierkorb,
+  // und eine eingespielte Sicherung kann sie nicht zurücksetzen. Die Regeln stehen in lizenz.js.
+  const KAUF_AKTIV = isNative;
+  const LIC_KEY = "kreuzdame.lizenz";
+  const LIC_FILE = "kreuzdame-lizenz.json";
+  let LIC = null;
+  function licInit() {
+    let l = null;
+    try { l = KL.normalize(JSON.parse(localStorage.getItem(LIC_KEY) || "null")); } catch (e) { l = null; }
+    // Allererster Start dieser Version: Wer schon Abende gespielt hat, behält alles (Bestandsschutz).
+    if (!l) l = KL.neu(DATA, Date.now());
+    LIC = l;
+    KL.touch(LIC, Date.now());
+    licSave();
+    licFileMerge();
+  }
+  function licSave() {
+    const json = JSON.stringify(LIC);
+    try { localStorage.setItem(LIC_KEY, json); } catch (e) { /* Speicher voll: die Datei der App hält den Stand */ }
+    const fs = plugin("Filesystem");
+    if (isNative && fs) fs.writeFile({ path: LIC_FILE, data: json, directory: "DATA", encoding: "utf8" }).catch(() => {});
+  }
+  /** Die App hat zusätzlich eine Datei. Hat iOS den Webspeicher geleert, kommt der Stand von dort zurück. */
+  async function licFileMerge() {
+    const fs = plugin("Filesystem");
+    if (!isNative || !fs) return;
+    try {
+      const r = await fs.readFile({ path: LIC_FILE, directory: "DATA", encoding: "utf8" });
+      const m = KL.merge(LIC, JSON.parse(typeof r.data === "string" ? r.data : "null"));
+      if (m && JSON.stringify(m) !== JSON.stringify(LIC)) { LIC = m; licSave(); render(); }
+    } catch (e) {
+      /* noch keine Datei */
+    }
+  }
+  /** Gesperrt? null oder der Grund (siehe KL.sperre). Merkt sich dabei die Uhrzeit gegen Zurückstellen. */
+  function lockOf(s) {
+    if (!LIC) return null;
+    const now = Date.now();
+    if (KL.touch(LIC, now) && now - (lockOf.saved || 0) > 60000) { lockOf.saved = now; licSave(); }
+    return KL.sperre(LIC, s, now, KAUF_AKTIV);
+  }
+  /** Prüft vor einer Änderung am Abend. true = gesperrt (dann ist schon die Kaufseite offen). */
+  function guard(s) {
+    const why = s ? lockOf(s) : null;
+    if (why) kaufZeigen(why);
+    return !!why;
+  }
+  const LOCK_TEXT = {
+    beispiel: "Den Beispielabend kannst du ansehen. Selbst eintragen geht in deinem Gratisabend oder mit der Vollversion.",
+    kauf: "Dein Gratisabend ist schon genutzt. Für weitere Abende und Spiele brauchst du die Vollversion.",
+    beendet: "Dein Gratisabend ist beendet. Die Abrechnung bleibt sichtbar. Für weitere Spiele brauchst du die Vollversion.",
+    abgelaufen: `Dein Gratisabend ist vorbei (${KL.PROBE_STUNDEN} Stunden ab dem ersten Spiel). Die Abrechnung bleibt sichtbar. Für weitere Spiele brauchst du die Vollversion.`,
+  };
+  let kaufGrund = null;
+  function kaufZeigen(why) {
+    kaufGrund = why || null;
+    closeSheet(true);
+    document.body.style.overflow = "";
+    go("vollversion");
+  }
+  function restText(ms) {
+    const min = Math.ceil(ms / 60000), h = Math.floor(min / 60), m = min % 60;
+    return h ? `${h} Std.${m ? " " + m + " Min." : ""}` : `${m} Min.`;
+  }
+  /** Hinweis oben im Abend: Gratisabend läuft oder ist vorbei. */
+  function kaufAbendBanner(s) {
+    if (!KAUF_AKTIV) return "";
+    const why = lockOf(s);
+    if (why) return `<div class="banner"><span>${esc(LOCK_TEXT[why])}</span><button class="btn small gold" data-act="kauf-zeigen">Vollversion ${esc(kauf.preis || KL.PREIS)}</button></div>`;
+    if (KL.istProbe(LIC, s, KAUF_AKTIV) && !s.closed) {
+      return `<div class="banner"><span><b>Gratisabend:</b> noch ${restText(KL.restMs(LIC, Date.now()))} übrig. Danach und nach dem Beenden geht es nur mit der Vollversion weiter.</span><button class="btn small" data-act="kauf-zeigen">Mehr</button></div>`;
+    }
+    return "";
+  }
+  /** Hinweis beim Anlegen, wenn der Gratisabend schon vergeben ist. */
+  function kaufNeuBanner() {
+    if (KL.istVoll(LIC, KAUF_AKTIV) || !LIC.probe) return "";
+    return `<div class="banner"><span>Dein Gratisabend ist schon vergeben. Einen neuen Abend gibt es mit der Vollversion.</span><button class="btn small gold" data-act="kauf-zeigen">Vollversion</button></div>`;
+  }
+
+  /* Kauf im Store: Google Play Billing bzw. Apple StoreKit über das Plugin capacitor-plugin-cdv-purchase */
+  const PRODUKT = "kreuzdame_vollversion";
+  const kauf = { bereit: false, preis: "", status: "", busy: false, laden: null, platform: null };
+  function ladeSkript(src) {
+    return new Promise((res, rej) => {
+      const el = document.createElement("script");
+      el.src = src;
+      el.onload = res;
+      el.onerror = () => rej(new Error(src));
+      document.head.appendChild(el);
+    });
+  }
+  function kaufInit() {
+    if (!KAUF_AKTIV) return Promise.resolve();
+    if (kauf.laden) return kauf.laden;
+    kauf.laden = (async () => {
+      try {
+        if (!window.CdvPurchase) {
+          await ladeSkript("vendor/cdv-purchase/capacitor-plugin.js");
+          await ladeSkript("vendor/cdv-purchase/store.js");
+        }
+        const C = window.CdvPurchase;
+        if (!C || !C.store) throw new Error("Kauf-Modul fehlt");
+        const st = C.store;
+        st.verbosity = C.LogLevel.WARNING;
+        kauf.platform = Cap.getPlatform() === "ios" ? C.Platform.APPLE_APPSTORE : C.Platform.GOOGLE_PLAY;
+        st.register([{ id: PRODUKT, type: C.ProductType.NON_CONSUMABLE, platform: kauf.platform }]);
+        st.when()
+          .productUpdated(() => kaufUpdate())
+          .receiptUpdated(() => kaufUpdate())
+          .approved((t) => t.verify())
+          .verified((r) => r.finish())
+          .finished(() => kaufUpdate());
+        st.error((e) => {
+          if (e && e.code === C.ErrorCode.PAYMENT_CANCELLED) return;
+          kauf.status = "Der Store meldet: " + ((e && e.message) || "unbekannter Fehler");
+          if (route === "vollversion") render();
+        });
+        await st.initialize([kauf.platform]);
+        kauf.bereit = true;
+        kaufUpdate();
+      } catch (e) {
+        kauf.status = "Der Store ist gerade nicht erreichbar. Ist die App aus dem Play Store bzw. App Store installiert?";
+      }
+      if (route === "vollversion") render();
+    })();
+    return kauf.laden;
+  }
+  /** Übernimmt, was der Store sagt. Ein Kauf schaltet frei; nichts hier nimmt die Freischaltung wieder weg. */
+  function kaufUpdate() {
+    const C = window.CdvPurchase;
+    const p = C && C.store ? C.store.get(PRODUKT, kauf.platform) : null;
+    if (p && p.pricing && p.pricing.price) kauf.preis = p.pricing.price;
+    if (p && p.owned && !LIC.voll) {
+      LIC.voll = true;
+      licSave();
+      kauf.busy = false;
+      render();
+      toast("Vollversion freigeschaltet. Danke!");
+      return;
+    }
+    if (route === "vollversion") render();
+  }
+  async function kaufen() {
+    await kaufInit();
+    const C = window.CdvPurchase;
+    const p = C && C.store ? C.store.get(PRODUKT, kauf.platform) : null;
+    const offer = p && p.getOffer();
+    if (!offer) { toast("Die Vollversion ist im Store gerade nicht verfügbar. Bitte später nochmal."); return; }
+    kauf.busy = true;
+    render();
+    const err = await C.store.order(offer);
+    kauf.busy = false;
+    if (err && err.code !== C.ErrorCode.PAYMENT_CANCELLED) toast("Kauf hat nicht geklappt: " + (err.message || "unbekannter Fehler"));
+    kaufUpdate();
+    render();
+  }
+  async function kaufWiederherstellen() {
+    await kaufInit();
+    const C = window.CdvPurchase;
+    if (!C || !C.store || !kauf.bereit) { toast("Der Store ist gerade nicht erreichbar."); return; }
+    kauf.busy = true;
+    render();
+    await C.store.restorePurchases();
+    kauf.busy = false;
+    kaufUpdate();
+    render();
+    if (!LIC.voll) toast("Kein Kauf gefunden. Bist du mit demselben Konto angemeldet wie beim Kauf?");
+  }
+  function viewVollversion() {
+    let h = `<main class="wrap"><section><button class="linkbtn" style="align-self:flex-start" data-act="back">← Zurück</button><h2>Vollversion</h2></section>`;
+    if (!KAUF_AKTIV) return h + `<section><p class="muted">Im Browser ist Kreuzdame komplett kostenlos. Die Vollversion gibt es nur in den Apps aus dem Play Store und App Store.</p></section></main>`;
+    if (LIC.voll || LIC.bestand) {
+      return h + `<section class="panel"><b>Vollversion aktiv.</b><p class="muted">${LIC.voll ? "Danke für deinen Kauf! Alle Abende, Skat und schnelle Spiele sind frei." : "Ihr habt Kreuzdame schon genutzt, bevor es die Vollversion gab. Deshalb bleibt auf diesem Gerät alles frei."}</p></section></main>`;
+    }
+    const probeS = LIC.probe ? DATA.sessions[LIC.probe.sessionId] || (DATA.trash.find((t) => t.type === "session" && t.session && t.session.id === LIC.probe.sessionId) || {}).session : null;
+    const rest = KL.restMs(LIC, Date.now());
+    const probeText = !LIC.probe ? "Ein Abend ist gratis: Doppelkopf, Skat oder ein schnelles Spiel. Er beginnt mit dem ersten gespeicherten Spiel und läuft " + KL.PROBE_STUNDEN + " Stunden oder bis ihr ihn beendet."
+      : probeS && !probeS.closed && rest > 0 ? `Dein Gratisabend „${esc(probeS.name)}“ läuft noch ${restText(rest)}.`
+      : "Dein Gratisabend ist genutzt.";
+    h += `${kaufGrund && LOCK_TEXT[kaufGrund] ? `<div class="banner"><span>${esc(LOCK_TEXT[kaufGrund])}</span></div>` : ""}
+      <section class="panel" style="gap:10px"><p>${probeText}</p>
+        <ul class="steps"><li>Unbegrenzt viele Abende mit Doppelkopf, Skat und schnellem Spiel</li><li>Einmal zahlen, kein Abo</li><li>Mit demselben Store-Konto auf einem neuen Handy wiederherstellbar</li><li>Abende, die schon eingetragen sind, bleiben immer sichtbar</li></ul>
+        <button class="btn gold block" data-act="kauf-kaufen" ${kauf.busy ? "disabled" : ""}>${kauf.busy ? "Einen Moment …" : `Vollversion kaufen: ${esc(kauf.preis || KL.PREIS)}`}</button>
+        <button class="btn block" data-act="kauf-restore" ${kauf.busy ? "disabled" : ""}>Käufe wiederherstellen</button>
+        ${kauf.status ? `<p class="small muted">${esc(kauf.status)}</p>` : !kauf.bereit ? `<p class="small muted">Verbindung zum Store …</p>` : ""}
+        <p class="small muted">Bezahlt wird über ${Cap && Cap.getPlatform && Cap.getPlatform() === "ios" ? "Apple" : "Google Play"}. Kreuzdame selbst sieht keine Zahlungsdaten.</p></section></main>`;
+    return h;
+  }
+
   /** Automatische Sicherung: die letzten 10 Stände im Gerät, in der App zusätzlich als Datei. */
   function snapshot() {
     const json = JSON.stringify(DATA);
@@ -322,7 +525,7 @@
     const h = (location.hash || "").replace(/^#/, "");
     if (h.startsWith("abend-")) { route = "abend"; routeArg = h.slice(6); }
     else if (h.startsWith("spieler-")) { route = "spieler"; routeArg = h.slice(8); }
-    else if (["start", "neu", "einstellungen", "statistik", "hilfe", "datenschutz", "impressum"].includes(h)) { route = h; routeArg = null; }
+    else if (["start", "neu", "einstellungen", "statistik", "hilfe", "datenschutz", "impressum", "vollversion"].includes(h)) { route = h; routeArg = null; }
     else { route = "start"; routeArg = null; }
   }
   function go(h) {
@@ -353,6 +556,7 @@
     else if (route === "hilfe") app.innerHTML = window.KD_HILFE ? window.KD_HILFE.html(APP_VERSION) : viewMissing();
     else if (route === "datenschutz" || route === "impressum") { app.innerHTML = viewLegal(route); fillLegal(route); }
     else if (route === "abend") { const s = current(); app.innerHTML = s ? viewAbend(s) : viewMissing(); }
+    else if (route === "vollversion") { app.innerHTML = viewVollversion(); kaufInit(); }
     else app.innerHTML = viewStart();
     renderSheet();
     updateWakeLock();
@@ -571,9 +775,8 @@
   /** Ewige Tabelle für eine Spielart ("doppelkopf" oder "skat"). Bei Skat zählen als "Soli" die Alleinspiele. */
   function allTime(game) {
     const m = {};
-    const skat = game === "skat";
     for (const s of Object.values(DATA.sessions)) {
-      if (s.demo || isSkat(s) !== skat) continue;
+      if (s.demo || gameOf(s) !== game) continue;
       const rp = replayOf(s);
       const bal = moneyOf(rp);
       s.playerIds.forEach((id, i) => {
@@ -603,7 +806,7 @@
    */
   function gameStat(g, r, p) {
     if (!r) return { counts: false };
-    if (g.kind === "direkt") return { counts: true, won: (r.scores[p] || 0) > 0 };
+    if (g.kind === "direkt" || g.kind === "schnell") return { counts: true, won: (r.scores[p] || 0) > 0 };
     if (r.kind === "spiel") {
       const solo = p === g.declarer;
       return { counts: true, won: solo ? r.won : !r.won, solo, soloWon: solo && r.won };
@@ -626,7 +829,7 @@
     let h = `<section class="hero"><div class="wrap">
       <div><h1>Auf geht’s zur nächsten <em>DOKO-Runde</em></h1>
       <p class="lead">Gewinner antippen, Tacken eintragen, fertig. Bock, Geber und Abrechnung zählt Kreuzdame mit.</p>
-      <div class="ctas">${open ? `<a class="btn gold" href="#abend-${esc(open.id)}">Weiterspielen: ${esc(open.name)}</a><a class="btn ghost-light" href="#neu">Neuer Abend</a>` : `<a class="btn gold" href="#neu">Neuen Spielabend starten</a>`}</div></div>
+      <div class="ctas">${open ? `<a class="btn gold" href="#abend-${esc(open.id)}">Weiterspielen: ${esc(open.name)}</a><a class="btn ghost-light" href="#neu">Neuer Abend</a>` : `<a class="btn gold" href="#neu">Neuen Spielabend starten</a>`}<button class="btn ghost-light" data-act="neu-schnell">Schnelles Spiel</button></div></div>
       <div class="fan">${cardSVG("D", "club")}${cardSVG("10", "heart", true)}${cardSVG("A", "diamond", true)}</div>
     </div></section><main class="wrap">`;
     const bs = backupState();
@@ -642,9 +845,9 @@
         let lead = null;
         rp.totals.forEach((v, i) => { if (!lead || v > lead[0]) lead = [v, i]; });
         return `<a class="srow" href="#abend-${esc(s.id)}"><div class="date"><b>${d.getDate()}</b><span>${MON[d.getMonth()]}</span></div>
-        <div style="min-width:0"><div class="row" style="gap:6px"><b>${esc(s.name)}</b>${isSkat(s) ? `<span class="pill skat">Skat</span>` : ""}${s.demo ? `<span class="pill demo">Beispiel</span>` : ""}${!s.closed && !s.demo ? `<span class="pill live">läuft</span>` : ""}${rp.next.level && !s.closed ? `<span class="pill bock">${DK.BOCK_NAMES[rp.next.level]}</span>` : ""}</div>
+        <div style="min-width:0"><div class="row" style="gap:6px"><b>${esc(s.name)}</b>${isSkat(s) ? `<span class="pill skat">Skat</span>` : isSchnell(s) ? `<span class="pill skat">Schnell</span>` : ""}${s.demo ? `<span class="pill demo">Beispiel</span>` : ""}${!s.closed && !s.demo ? `<span class="pill live">läuft</span>` : ""}${rp.next.level && !s.closed ? `<span class="pill bock">${DK.BOCK_NAMES[rp.next.level]}</span>` : ""}</div>
         <div class="who">${s.games.length} ${plural(s.games.length, "Spiel", "Spiele")} · ${nm.map(esc).join(", ")}</div></div>
-        <div class="num small ${cls(lead ? lead[0] : 0)}">${lead && s.games.length ? esc(nm[lead[1]]) + " " + sgn(lead[0]) : ""}</div></a>`;
+        <div class="num small ${cls(lead ? lead[0] : 0)}">${lead && s.games.length ? esc(nm[lead[1]]) + " " + fmtPt(s, lead[0]) : ""}</div></a>`;
       }).join("") + `</div>`;
       if (ss.length > 15 && !showAllSessions) h += `<button class="btn small" style="align-self:flex-start" data-act="show-all">Alle ${ss.length} Abende anzeigen</button>`;
     }
@@ -715,6 +918,14 @@
     p.push(S.aussetzen === "geber" ? "Geber setzt aus" : "Aussetzer von Hand");
     return p.join(" · ");
   }
+  function schnellRulesSummary(S) {
+    S = QS.normalizeSettings(S);
+    const p = [];
+    p.push(S.einheit === "euro" ? "Beträge in Euro" : S.centProPunkt ? `Punkte, ${fmtN(S.centProPunkt)} Cent pro Punkt` : "Punkte ohne Geld");
+    p.push(S.bock ? `Bock ×${fmtN(S.bockMult)} bis ${QS.BOCK_NAMES[S.bockMax]}, Bockrunde ${S.bockLaenge ? S.bockLaenge + " Spiele" : "so lang wie Spieler"}` : "ohne Bock");
+    p.push("abgerechnet gegen den Durchschnitt");
+    return p.join(" · ");
+  }
   function skatRulesSummary(S) {
     const p = [];
     p.push(S.centProPunkt ? `${fmtN(S.centProPunkt)} Cent pro Punkt` : "ohne Geld");
@@ -728,11 +939,14 @@
 
   /* ---------- Neuer Abend ---------- */
   let neu = null;
-  function initNeu() {
+  function initNeu(game) {
     const last = sortedSessions().find((s) => !s.demo);
+    const QD = QS.normalizeSettings(DATA.schnellDefaults);
     neu = {
-      game: isSkat(last) ? "skat" : "doppelkopf",
-      name: "Spielabend " + new Date().toLocaleDateString("de-DE", { day: "numeric", month: "long" }),
+      game: game || (isSkat(last) ? "skat" : "doppelkopf"),
+      einheit: QD.einheit,
+      cent: fmtN(QD.centProPunkt),
+      name: (game === "schnell" ? "Schnelles Spiel " : "Spielabend ") + new Date().toLocaleDateString("de-DE", { day: "numeric", month: "long" }),
       players: last ? names(last) : [],
       startDealer: 0,
       newName: "",
@@ -741,32 +955,37 @@
     };
   }
   /** Wie viele Spieler gehen bei dieser Spielart? */
-  const neuRange = () => (neu.game === "skat" ? [SK.MIN_SPIELER, SK.MAX_SPIELER] : [4, 6]);
+  const neuRange = () => (neu.game === "skat" ? [SK.MIN_SPIELER, SK.MAX_SPIELER] : neu.game === "schnell" ? [QS.MIN_SPIELER, QS.MAX_SPIELER] : [4, 6]);
   function viewNeu() {
     if (!neu) initNeu();
-    const n = neu.players.length, [lo, hi] = neuRange(), skat = neu.game === "skat";
+    const n = neu.players.length, [lo, hi] = neuRange(), skat = neu.game === "skat", schnell = neu.game === "schnell";
     const known = DATA.players.filter((p) => !p.hidden && !neu.players.some((x) => x.toLowerCase() === p.name.toLowerCase()));
-    let h = `<main class="wrap"><section><h2>Neuer Spielabend</h2>
-      <div class="seg big" role="group" aria-label="Was wird gespielt?"><button data-act="neu-game" data-v="doppelkopf" aria-pressed="${!skat}">Doppelkopf</button><button data-act="neu-game" data-v="skat" aria-pressed="${skat}">Skat</button></div>
+    let h = `<main class="wrap">${kaufNeuBanner()}<section><h2>${schnell ? "Schnelles Spiel" : "Neuer Spielabend"}</h2>
+      <div class="seg big" role="group" aria-label="Was wird gespielt?"><button data-act="neu-game" data-v="doppelkopf" aria-pressed="${neu.game === "doppelkopf"}">Doppelkopf</button><button data-act="neu-game" data-v="skat" aria-pressed="${skat}">Skat</button><button data-act="neu-game" data-v="schnell" aria-pressed="${schnell}">Schnell</button></div>
+      ${schnell ? `<p class="small muted">Namen eintragen, pro Spiel nur die Beträge eingeben, die App zählt zusammen. Ohne Regeln, Geber und Spielwert, für jedes Spiel.</p>` : ""}
       <div class="field"><label class="label" for="neu-name">Name</label><input class="input" id="neu-name" data-neu="name" value="${esc(neu.name)}" maxlength="60"></div></section>
-      <section><div class="sec-head"><h3>Wer spielt mit?</h3><span class="small muted">${n} von ${lo} bis ${hi} · in Sitzreihenfolge</span></div>${skat && n > 3 ? `<p class="small muted">Am Tisch spielen immer drei: die drei links vom Geber. Der Geber und alle weiteren setzen aus.</p>` : ""}`;
+      <section><div class="sec-head"><h3>Wer spielt mit?</h3><span class="small muted">${n} von ${lo} bis ${hi}${schnell ? "" : " · in Sitzreihenfolge"}</span></div>${skat && n > 3 ? `<p class="small muted">Am Tisch spielen immer drei: die drei links vom Geber. Der Geber und alle weiteren setzen aus.</p>` : ""}`;
     if (n) {
       const cols = neuColors();
       h += `<div class="seats">` + neu.players.map((p, i) => `<div class="seat tint" style="${pc(cols[i])}"><span class="n">${i + 1}</span><b>${esc(p)}</b>
-        <button class="iconbtn" data-act="neu-dealer" data-i="${i}" aria-pressed="${neu.startDealer === i}" aria-label="${esc(p)} gibt zuerst">G</button>
+        ${schnell ? "" : `<button class="iconbtn" data-act="neu-dealer" data-i="${i}" aria-pressed="${neu.startDealer === i}" aria-label="${esc(p)} gibt zuerst">G</button>`}
         <button class="iconbtn" data-act="neu-up" data-i="${i}" aria-label="${esc(p)} nach oben" ${i === 0 ? "disabled" : ""}>↑</button>
         <button class="iconbtn" data-act="neu-del" data-i="${i}" aria-label="${esc(p)} entfernen">✕</button></div>`).join("") +
-        `</div><p class="small muted">„G“ markiert, wer das erste Spiel gibt. Die Reihenfolge ist die Sitzordnung im Uhrzeigersinn.</p>`;
+        `</div>${schnell ? "" : `<p class="small muted">„G“ markiert, wer das erste Spiel gibt. Die Reihenfolge ist die Sitzordnung im Uhrzeigersinn.</p>`}`;
     }
     h += `<form class="addform" data-form="addplayer"><input class="input" id="neu-new" placeholder="Name eintippen" maxlength="24" value="${esc(neu.newName)}" data-neu="newName" autocomplete="off" enterkeyhint="done"><button class="btn" type="submit" ${n >= hi ? "disabled" : ""}>Hinzufügen</button></form>`;
     if (known.length && n < hi) h += `<div class="chips">` + known.map((p) => `<button class="chip pick" data-act="neu-add" data-name="${esc(p.name)}">${avatar(p.id, "sm", false) || `<span class="plus" aria-hidden="true">+</span>`}${esc(p.name)}</button>`).join("") + `</div>`;
-    if (n) {
+    if (n && !schnell) {
       const vals = neu.players.map((p) => neu.startVals[p.toLowerCase()] ?? "");
       const has = vals.some((v) => parseNum(v) !== 0);
       h += `<details ${has || neu.startOpen ? "open" : ""}><summary>Startwerte von vorherigen Abenden (optional)</summary><div class="field" style="margin-top:10px"><p class="small muted">Für einen Abend, der weitergeht: Trag den bisherigen Stand pro Spieler ein. Er zählt im Gesamtstand und in der Abrechnung mit.</p>${startInputs("neu", neu.startUnit, neu.players, vals, skat ? "Punkte" : "Tacken")}</div></details>`;
     }
-    h += `</section><section><h3>Regeln</h3><p class="small muted">${esc(skat ? skatRulesSummary(DATA.skatDefaults) : rulesSummary(DATA.defaults))}</p><p class="small muted">Das sind deine Standardregeln für ${skat ? "Skat" : "Doppelkopf"}. Du kannst sie für diesen Abend später im Reiter „Regeln“ ändern.</p></section>
-      <section>${n < lo ? `<p class="err">Es fehlen noch ${lo - n} Spieler.</p>` : n > hi ? `<p class="err">${GAME_NAMES[neu.game]} geht mit höchstens ${hi} Spielern. Nimm ${n - hi} vom Tisch.</p>` : ""}<button class="btn primary block" data-act="neu-start" ${n < lo || n > hi ? "disabled" : ""}>Abend starten</button></section></main>`;
+    if (schnell) {
+      h += `</section><section><h3>Was tragt ihr ein?</h3><div class="seg" role="group" aria-label="Einheit"><button data-act="neu-einheit" data-v="punkte" aria-pressed="${neu.einheit !== "euro"}">Punkte</button><button data-act="neu-einheit" data-v="euro" aria-pressed="${neu.einheit === "euro"}">Euro-Beträge</button></div>
+        ${neu.einheit === "euro" ? `<p class="small muted">Ihr tragt pro Spiel direkt Euro ein, z. B. 0,50. Die Einheit lässt sich später nicht mehr ändern.</p>` : `<div class="srule"><div class="txt"><label for="neu-cent">Cent pro Punkt</label><div class="hint">0 heißt ohne Geld.</div></div><input class="input numin" style="width:96px" id="neu-cent" data-neu="cent" inputmode="decimal" autocomplete="off" value="${esc(neu.cent)}"></div><p class="small muted">Die Einheit lässt sich später nicht mehr ändern, der Cent-Wert schon.</p>`}`;
+    }
+    h += `</section><section><h3>Regeln</h3><p class="small muted">${esc(schnell ? schnellRulesSummary(Object.assign({}, DATA.schnellDefaults, { einheit: neu.einheit, centProPunkt: parseNum(neu.cent) })) : skat ? skatRulesSummary(DATA.skatDefaults) : rulesSummary(DATA.defaults))}</p><p class="small muted">${schnell ? "Bock stellst du später im Reiter „Regeln“ ein." : `Das sind deine Standardregeln für ${skat ? "Skat" : "Doppelkopf"}. Du kannst sie für diesen Abend später im Reiter „Regeln“ ändern.`}</p></section>
+      <section>${n < lo ? `<p class="err">Es fehlen noch ${lo - n} Spieler.</p>` : n > hi ? `<p class="err">${GAME_NAMES[neu.game]} geht mit höchstens ${hi} Spielern. Nimm ${n - hi} vom Tisch.</p>` : ""}<button class="btn primary block" data-act="neu-start" ${n < lo || n > hi ? "disabled" : ""}>${schnell ? "Spiel starten" : "Abend starten"}</button></section></main>`;
     return h;
   }
   function addPlayer(name) {
@@ -782,16 +1001,21 @@
     const cols = neuColors();
     const ids = neu.players.map((n, i) => ensurePlayer(DATA, n, cols[i]).id);
     for (const p of DATA.players) if (ids.includes(p.id)) delete p.hidden; // wer wieder mitspielt, ist wieder im Pool
+    const schnell = neu.game === "schnell";
+    if (schnell) {
+      // Die Wahl merken: das nächste schnelle Spiel startet genauso
+      DATA.schnellDefaults = QS.normalizeSettings(Object.assign({}, DATA.schnellDefaults, { einheit: neu.einheit === "euro" ? "euro" : "punkte", centProPunkt: parseNum(neu.cent) }));
+    }
     const s = {
-      id: DK.uid(), name: neu.name.trim() || "Spielabend", created: Date.now(), updated: Date.now(),
-      players: neu.players.map((n) => ensurePlayer(DATA, n).name), playerIds: ids, startDealer: neu.startDealer,
-      settings: JSON.parse(JSON.stringify(neu.game === "skat" ? DATA.skatDefaults : DATA.defaults)), games: [], bockExtra: [], closed: false,
+      id: DK.uid(), name: neu.name.trim() || (schnell ? "Schnelles Spiel" : "Spielabend"), created: Date.now(), updated: Date.now(),
+      players: neu.players.map((n) => ensurePlayer(DATA, n).name), playerIds: ids, startDealer: schnell ? 0 : neu.startDealer,
+      settings: JSON.parse(JSON.stringify(neu.game === "skat" ? DATA.skatDefaults : schnell ? DATA.schnellDefaults : DATA.defaults)), games: [], bockExtra: [], closed: false,
     };
-    if (neu.game === "skat") s.game = "skat";
+    if (neu.game !== "doppelkopf") s.game = neu.game;
     const [lo, hi] = neuRange();
     if (s.players.length < lo || s.players.length > hi) return;
     const vals = neu.players.map((p) => parseNum(neu.startVals[p.toLowerCase()]));
-    if (vals.some((v) => v !== 0)) s.start = { unit: neu.startUnit, values: vals };
+    if (!schnell && vals.some((v) => v !== 0)) s.start = { unit: neu.startUnit, values: vals };
     DATA.sessions[s.id] = s;
     save();
     neu = null;
@@ -812,9 +1036,13 @@
   /* ---------- Abend ---------- */
   function viewAbend(s) {
     const rp = replayOf(s), S = rp.S, n = s.players.length, nx = rp.next, nm = names(s);
-    let h = `<div class="ehead"><div class="wrap"><div class="sec-head"><h1>${esc(s.name)}</h1>${isSkat(s) ? `<span class="pill skat">Skat</span>` : ""}${s.demo ? `<span class="pill demo" style="color:var(--felt-ink)">Beispiel</span>` : ""}</div><div class="status">`;
+    const schnell = isSchnell(s);
+    let h = `<div class="ehead"><div class="wrap"><div class="sec-head"><h1>${esc(s.name)}</h1>${isSkat(s) ? `<span class="pill skat">Skat</span>` : schnell ? `<span class="pill skat">Schnell</span>` : ""}${s.demo ? `<span class="pill demo" style="color:var(--felt-ink)">Beispiel</span>` : ""}</div><div class="status">`;
     if (s.closed) h += `<span class="st"><b>Abgeschlossen</b> · ${fmtDate(s.created)}</span>`;
-    else {
+    else if (schnell) {
+      h += `<span class="st">Spiel <b>${s.games.length + 1}</b></span>`;
+      if (nx.level) h += `<span class="st bock">Nächstes Spiel <b>${QS.BOCK_NAMES[nx.level]} ×${fmtN(Math.pow(S.bockMult, nx.level))}</b></span>`;
+    } else {
       h += `<span class="st">Runde <b>${nx.round}${S.geplanteRunden ? " von " + S.geplanteRunden : ""}</b> · Spiel <b>${nx.inRound}</b></span>`;
       if (S.showDealer) h += `<span class="st">Geber <b>${esc(nm[nx.dealer])}</b></span>`;
       if (n > (isSkat(s) ? 3 : 4)) h += `<span class="st">Setzt aus <b>${nx.sitting ? nx.sitting.map((i) => esc(nm[i])).join(", ") : "von Hand wählen"}</b></span>`;
@@ -827,9 +1055,9 @@
     if (tab === "stand") h += tabStand(s, rp, nm);
     else if (tab === "spiele") h += tabSpiele(s, rp, nm);
     else if (tab === "abrechnung") h += tabAbrechnung(s, rp, nm);
-    else h += tabRegeln(s);
+    else h += schnell ? tabRegelnSchnell(s) : tabRegeln(s);
     h += `</main>`;
-    if (!s.closed) h += `<button class="btn primary fab" data-act="new-game">+ Spiel eintragen</button>`;
+    if (!s.closed) h += lockOf(s) ? `<button class="btn gold fab" data-act="kauf-zeigen">Weiter mit der Vollversion</button>` : `<button class="btn primary fab" data-act="new-game">+ Spiel eintragen</button>`;
     return h;
   }
 
@@ -847,32 +1075,33 @@
     const order = nm.map((_, i) => i).sort((a, b) => tot[b] - tot[a]);
     const cols = sessionColors(s);
     const leader = s.games.length && tot[order[0]] > 0 && tot[order[0]] > tot[order[1]] ? order[0] : -1;
-    let h = "";
+    const schnell = isSchnell(s), euroMode = isEuroSchnell(s), F = (v) => fmtPt(s, v), locked = !!lockOf(s);
+    let h = kaufAbendBanner(s);
     if (!s.closed && nx.lastRound) h += `<div class="banner"><span><b>Letzte Runde!</b> Noch ${nx.gamesLeftInRound} ${plural(nx.gamesLeftInRound, "Spiel", "Spiele")}, dann ist die geplante Rundenzahl erreicht.</span></div>`;
     if (!s.closed && nx.plannedDone) h += `<div class="banner"><span><b>Geplante Runden geschafft.</b> Zeit für die Abrechnung.</span><button class="btn small" data-act="close">Abend beenden</button></div>`;
     h += `<section><div class="board">` + order.map((i) => {
       const out = !s.closed && nx.sitting && nx.sitting.includes(i);
       return `<div class="pcard tint ${out ? "out" : ""} ${i === leader ? "lead" : ""}" style="${pc(cols[i])}"><span class="nm">${avatar(s.playerIds[i], "sm")}<span>${esc(nm[i])}</span>${i === leader ? `<span class="crown" title="Führt">♣</span>` : ""}${!s.closed && S.showDealer && nx.dealer === i ? `<span class="badge geber">Geber</span>` : ""}${out && nx.dealer !== i ? `<span class="badge">setzt aus</span>` : ""}</span>
-        <span class="pt ${cls(tot[i])}">${sgn(tot[i])}</span>${S.tackenCent ? `<span class="eur">${euro(bal[i])}</span>` : ""}</div>`;
-    }).join("") + `</div>${S.tackenCent && s.games.length ? `<p class="small muted">Euro: Abend gesamt${S.limitEuro ? ` · ${esc(limitText(S))}` : ""}.</p>` : ""}${sh.hide ? `<p class="small muted">Nur dieser Abend. Der Übertrag ist ausgeblendet, zählt in der Abrechnung aber mit.</p>` : ""}</section>`;
+        <span class="pt ${cls(tot[i])}">${F(tot[i])}${euroMode ? " €" : ""}</span>${S.tackenCent && !euroMode ? `<span class="eur">${euro(bal[i])}</span>` : ""}</div>`;
+    }).join("") + `</div>${S.tackenCent && s.games.length && !schnell ? `<p class="small muted">Euro: Abend gesamt${S.limitEuro ? ` · ${esc(limitText(S))}` : ""}.</p>` : ""}${schnell && s.games.length && QS.summe({ active: tot.map((_, i) => i), werte: tot }) !== 0 ? `<p class="small muted">Die Summe ist nicht 0. Abgerechnet wird gegen den Durchschnitt${S.tackenCent && !euroMode ? " (Euro-Beträge oben)" : ""}.</p>` : ""}${sh.hide ? `<p class="small muted">Nur dieser Abend. Der Übertrag ist ausgeblendet, zählt in der Abrechnung aber mit.</p>` : ""}</section>`;
     if (!s.games.length) {
-      h += `<div class="empty"><h3>Das erste Spiel wartet</h3><p class="muted">${isSkat(s) ? "Tippe auf „Spiel eintragen“, wähle Alleinspieler, Spiel und Ergebnis. Den Spielwert rechnet die App." : "Tippe auf „Spiel eintragen“, wähle die Gewinner und trage die Tacken ein. Den Rest rechnet die App."}</p></div>`;
+      h += `<div class="empty"><h3>Das erste Spiel wartet</h3><p class="muted">${schnell ? "Tippe auf „Spiel eintragen“ und trag für jeden den Betrag ein, mit ± für Minus. Die App zählt zusammen." : isSkat(s) ? "Tippe auf „Spiel eintragen“, wähle Alleinspieler, Spiel und Ergebnis. Den Spielwert rechnet die App." : "Tippe auf „Spiel eintragen“, wähle die Gewinner und trage die Tacken ein. Den Rest rechnet die App."}</p></div>`;
     } else {
       const gi = s.games.length - 1, g = s.games[gi], r = rp.results[gi];
-      h += `<section><div class="sec-head"><h3>Letztes Spiel</h3><button class="linkbtn" data-act="edit-game" data-i="${gi}">Ändern</button></div>
-        <div class="panel" style="display:flex;flex-direction:column;gap:6px"><div><b>${esc(gameTitle(g, nm, r))}</b>${g.kind === "direkt" || g.kind === "eingepasst" ? "" : ` · <span class="num">${fmtN(r.base)} ${r.kind === "ramsch" ? "Augen" : unitOf(s)}${r.mult !== 1 ? " × " + fmtN(r.mult) : ""}${cappedValue(r) != null ? `, gekürzt auf ${fmtN(cappedValue(r))} (${euro(Math.round(S.limitEuro * 100))})` : ""}</span>`}</div>
-        <div class="small muted">${Object.keys(r.scores).map(Number).sort((a, b) => a - b).map((p) => `${esc(nm[p])} <span class="num ${cls(r.scores[p])}">${sgn(r.scores[p] || 0)}</span>`).join(" · ")}</div>
+      h += `<section><div class="sec-head"><h3>Letztes Spiel</h3>${locked ? "" : `<button class="linkbtn" data-act="edit-game" data-i="${gi}">Ändern</button>`}</div>
+        <div class="panel" style="display:flex;flex-direction:column;gap:6px"><div><b>${esc(gameTitle(g, nm, r, gi))}</b>${g.kind === "direkt" || g.kind === "eingepasst" || g.kind === "schnell" ? (r.mult !== 1 ? ` · <span class="num">${esc(QS.BOCK_NAMES[r.level] || "Bock")} ×${fmtN(r.mult)}</span>` : "") : ` · <span class="num">${fmtN(r.base)} ${r.kind === "ramsch" ? "Augen" : unitOf(s)}${r.mult !== 1 ? " × " + fmtN(r.mult) : ""}${cappedValue(r) != null ? `, gekürzt auf ${fmtN(cappedValue(r))} (${euro(Math.round(S.limitEuro * 100))})` : ""}</span>`}</div>
+        <div class="small muted">${Object.keys(r.scores).map(Number).sort((a, b) => a - b).map((p) => `${esc(nm[p])} <span class="num ${cls(r.scores[p])}">${F(r.scores[p] || 0)}</span>`).join(" · ")}</div>
         ${r.capped && r.capped.length ? `<div class="small" style="color:var(--gold);font-weight:600">${capText(r, S, nm)}</div>` : ""}
         ${r.triggers.length ? `<div class="small" style="color:var(--gold);font-weight:700">Bockrunde: ${esc(r.triggers.join(", "))}</div>` : ""}</div></section>`;
     }
-    {
+    if (!schnell) {
       const st = rp.start;
       if (startEdit) {
         h += `<section class="panel" style="gap:12px"><h3>Startwerte von vorherigen Abenden</h3><p class="small muted">Der bisherige Stand pro Spieler. Er zählt im Gesamtstand und in der Abrechnung mit.</p>${startInputs("abend", startEdit.unit, nm, startEdit.vals, unitOf(s))}
           <div class="row"><button class="btn" data-act="start-cancel">Abbrechen</button><button class="btn primary" data-act="start-save">Speichern</button></div></section>`;
       } else if (st.any) {
         h += `<section><div class="sec-head"><h3>Übertrag von vorherigen Abenden</h3><span class="row" style="gap:12px"><button class="linkbtn" data-act="start-toggle">${s.hideStart ? "Einblenden" : "Ausblenden"}</button><button class="linkbtn" data-act="start-edit">Ändern</button></span></div><p class="small muted">${nm.map((p, i) => `${esc(p)} ${fmtVal(st.values[i], st.unit)}`).join(" · ")}</p></section>`;
-      } else if (!s.closed) {
+      } else if (!s.closed && !locked) {
         h += `<section><button class="btn small" style="align-self:flex-start" data-act="start-edit">Startwerte von vorherigen Abenden eintragen</button></section>`;
       }
     }
@@ -880,14 +1109,15 @@
       const po = DK.pflichtOffen(s);
       h += `<section><h3>Pflichtsoli</h3><div class="chips">${nm.map((p, i) => `<span class="chip static">${esc(p)} <span class="num ${po[i] ? "neg" : "pos"}">${po[i] ? po[i] + " offen" : "erledigt"}</span></span>`).join("")}</div></section>`;
     }
-    if (S.bock && !s.closed) {
+    if (S.bock && !s.closed && !locked) {
       const q = nx.queue;
       h += `<section><div class="sec-head"><h3>Bock</h3><div class="row" style="justify-content:flex-end">${q.some((x) => x > 0) ? `<button class="btn small" data-act="bock-del">Bockrunde streichen</button>` : ""}<button class="btn small" data-act="bock-add">Bockrunde von Hand</button></div></div>
         <p class="small muted">${q.some((x) => x > 0) ? `Kommende Spiele: ${q.map((x) => (x ? "×" + fmtN(Math.pow(S.bockMult, x)) : "×1")).join(" · ")}` : "Gerade keine Bockrunde offen."}</p>
         ${s.bockExtra.length ? `<button class="linkbtn small" style="align-self:flex-start" data-act="bock-undo">${s.bockExtra[s.bockExtra.length - 1].minus ? "Gestrichene Bockrunde zurückholen" : "Letzte Bockrunde von Hand zurücknehmen"}</button>` : ""}</section>`;
     }
-    h += `<section><div class="row">${s.closed ? `<button class="btn" data-act="reopen">Abend wieder öffnen</button>` : `<button class="btn" data-act="close">Abend beenden</button>`}
-      <button class="btn danger ${armed === "del-session" ? "armed" : ""}" data-act="del-session">${armed === "del-session" ? "Wirklich löschen?" : "Abend löschen"}</button></div></section>`;
+    const wort = schnell ? "Spiel" : "Abend", probe = !s.closed && KL.istProbe(LIC, s, KAUF_AKTIV);
+    h += `<section><div class="row">${s.closed ? (lockOf(s) ? "" : `<button class="btn" data-act="reopen">${wort} wieder öffnen</button>`) : `<button class="btn ${armed === "close" ? "armed" : ""}" data-act="close">${armed === "close" ? "Wirklich beenden? Danach geht es nur mit der Vollversion weiter" : wort + " beenden"}</button>`}
+      <button class="btn danger ${armed === "del-session" ? "armed" : ""}" data-act="del-session">${armed === "del-session" ? "Wirklich löschen?" : wort + " löschen"}</button></div>${probe ? `<p class="small muted">Das ist dein Gratisabend. Löschen gibt ihn nicht wieder frei.</p>` : ""}</section>`;
     return h;
   }
 
@@ -898,7 +1128,8 @@
     return `Limit ${L} pro Spiel: gekürzt auf ${L} je Spieler${r.solo ? `, der Solist ${euro(S.limitEuro * 100 * (Object.keys(r.scores).length - 1))}` : ""}.`;
   }
 
-  function gameTitle(g, nm, r) {
+  function gameTitle(g, nm, r, gi) {
+    if (g.kind === "schnell") return gi != null ? `Spiel ${gi + 1}` : "Spiel";
     if (g.kind === "direkt") return `Direkt eingetragen${g.unit === "euro" ? " (in Euro)" : ""}`;
     if (g.kind === "eingepasst") return "Eingepasst";
     if (g.kind === "ramsch") return r && r.durchmarsch != null ? `Ramsch: Durchmarsch von ${nm[r.durchmarsch] || "?"}` : `Ramsch: ${nm[g.verlierer] || "?"} verliert`;
@@ -911,25 +1142,25 @@
   function tabSpiele(s, rp, nm) {
     const scols = sessionColors(s);
     if (!s.games.length && !rp.start.any) return `<div class="empty"><h3>Noch keine Spiele</h3><p class="muted">Hier entsteht der Spielblock: jede Zeile ein Spiel, jede Spalte ein Spieler.</p></div>`;
-    const sh = shown(s, rp), lauf = DATA.view.block !== "einzel";
+    const sh = shown(s, rp), lauf = DATA.view.block !== "einzel", F = (v) => fmtPt(s, v), locked = !!lockOf(s);
     let h = `<section><div class="row" style="justify-content:space-between;gap:10px"><div class="seg" role="group" aria-label="Anzeige im Spielblock" style="flex:1 1 220px"><button data-act="block-view" data-v="laufend" aria-pressed="${lauf}">Laufender Stand</button><button data-act="block-view" data-v="einzel" aria-pressed="${!lauf}">Einzelwerte</button></div>${rp.start.any ? `<label class="chk"><input type="checkbox" data-act="start-toggle" ${s.hideStart ? "" : "checked"}> Übertrag zeigen</label>` : ""}</div>
-      <p class="small muted">Tippe auf ein Spiel, um es zu ändern oder zu löschen. Ein dicker Strich trennt die Runden.</p><div class="pad scrolly stickycols"><table><thead><tr><th>#</th><th>Spiel</th>${nm.map((p, i) => `<th class="pth" style="${pc(scols[i])}">${avatar(s.playerIds[i], "xs", false)}${esc(p)}</th>`).join("")}</tr></thead><tbody>`;
+      <p class="small muted">${locked ? "Nur zum Ansehen." : `Tippe auf ein Spiel, um es zu ändern oder zu löschen.${isSchnell(s) ? "" : " Ein dicker Strich trennt die Runden."}`}</p><div class="pad scrolly stickycols"><table><thead><tr><th>#</th><th>Spiel</th>${nm.map((p, i) => `<th class="pth" style="${pc(scols[i])}">${avatar(s.playerIds[i], "xs", false)}${esc(p)}</th>`).join("")}</tr></thead><tbody>`;
     if (rp.start.any && !sh.hide) {
       h += `<tr class="roundend"><td class="num muted">–</td><td><div>Übertrag</div><div class="gtype">${rp.start.unit === "euro" ? "in Euro" : "frühere Abende"}</div></td>${rp.start.values.map((v) => `<td class="v ${cls(v)}">${fmtVal(v, rp.start.unit)}</td>`).join("")}</tr>`;
     }
     rp.results.forEach((r, i) => {
       const g = s.games[i];
-      const art = isSkat(s) ? skatRowText(g, r, nm) : { top: `${g.kind === "direkt" ? "Direkt" : `${g.kind === "solo" ? "Solo" : r.base === 0 ? "Nullspiel" : "Normal"} <span class="num">${fmtN(r.base)}</span>`}${r.mult !== 1 ? ` <span class="mult">×${fmtN(r.mult)}</span>` : ""}${cappedValue(r) != null ? ` <span class="num">→ ${fmtN(cappedValue(r))}</span>` : ""}`, sub: [g.partei ? (g.partei === "re" ? "Re" : "Kontra") : "", g.schwarz ? "schwarz" : "", r.capped && r.capped.length ? `Limit ${euro(Math.round(rp.S.limitEuro * 100))}` : "", r.triggers.length ? "löst Bock aus" : g.kind === "solo" ? (g.soloWon ? "gewonnen" : "verloren") : ""] };
-      h += `<tr data-act="edit-game" data-i="${i}" class="${r.roundEnd ? "roundend" : ""} ${r.level ? "bl" + Math.min(r.level, 3) : ""}"><td class="num muted">${i + 1}</td><td><div>${art.top}</div><div class="gtype">${art.sub.filter(Boolean).map(esc).join(" · ")}</div></td>` +
+      const art = isSchnell(s) ? { top: `Spiel${r.mult !== 1 ? ` <span class="mult">×${fmtN(r.mult)}</span>` : ""}`, sub: [r.level ? QS.BOCK_NAMES[r.level] : "", r.triggers.length ? "löst Bock aus" : ""] } : isSkat(s) ? skatRowText(g, r, nm) : { top: `${g.kind === "direkt" ? "Direkt" : `${g.kind === "solo" ? "Solo" : r.base === 0 ? "Nullspiel" : "Normal"} <span class="num">${fmtN(r.base)}</span>`}${r.mult !== 1 ? ` <span class="mult">×${fmtN(r.mult)}</span>` : ""}${cappedValue(r) != null ? ` <span class="num">→ ${fmtN(cappedValue(r))}</span>` : ""}`, sub: [g.partei ? (g.partei === "re" ? "Re" : "Kontra") : "", g.schwarz ? "schwarz" : "", r.capped && r.capped.length ? `Limit ${euro(Math.round(rp.S.limitEuro * 100))}` : "", r.triggers.length ? "löst Bock aus" : g.kind === "solo" ? (g.soloWon ? "gewonnen" : "verloren") : ""] };
+      h += `<tr ${locked ? "" : `data-act="edit-game" data-i="${i}"`} class="${r.roundEnd ? "roundend" : ""} ${r.level ? "bl" + Math.min(r.level, 3) : ""}"><td class="num muted">${i + 1}</td><td><div>${art.top}</div><div class="gtype">${art.sub.filter(Boolean).map(esc).join(" · ")}</div></td>` +
         nm.map((_, pi) => {
           const v = r.scores[pi];
-          if (!lauf) return v === undefined ? `<td class="v tie">·</td>` : `<td class="v ${cls(v)}">${sgn(v)}</td>`;
+          if (!lauf) return v === undefined ? `<td class="v tie">·</td>` : `<td class="v ${cls(v)}">${F(v)}</td>`;
           const c = r.cum[pi] - sh.off[pi];
-          return `<td class="v run"><b class="${cls(c)}">${sgn(c)}</b><small class="${v === undefined ? "muted" : cls(v)}">${v === undefined ? "setzt aus" : sgn(v)}</small></td>`;
+          return `<td class="v run"><b class="${cls(c)}">${F(c)}</b><small class="${v === undefined ? "muted" : cls(v)}">${v === undefined ? "setzt aus" : F(v)}</small></td>`;
         }).join("") + `</tr>`;
     });
-    h += `<tr class="sumrow"><td></td><td><b>${lauf ? "Stand" : "Summe"}</b></td>${sh.totals.map((v) => `<td class="sum ${cls(v)}">${sgn(v)}</td>`).join("")}</tr>`;
-    if (rp.S.tackenCent) {
+    h += `<tr class="sumrow"><td></td><td><b>${lauf ? "Stand" : "Summe"}</b></td>${sh.totals.map((v) => `<td class="sum ${cls(v)}">${F(v)}</td>`).join("")}</tr>`;
+    if (rp.S.tackenCent && !isEuroSchnell(s)) {
       const ges = moneyOf(rp), cap = cappedOf(rp);
       h += `<tr class="gesamt"><td></td><td><b>Gesamt €</b>${sh.hide ? `<div class="gtype">inkl. Übertrag</div>` : ""}</td>${ges.map((v, i) => `<td class="sum ${cls(v)}">${v > 0 ? "+" : ""}${euro(v).replace(" €", "")}${cap.includes(i) ? `<small class="muted">Limit</small>` : ""}</td>`).join("")}</tr>`;
     }
@@ -950,7 +1181,8 @@
   function resultText(s, rp, nm) {
     const bal = moneyOf(rp);
     const order = nm.map((_, i) => i).sort((a, b) => bal[b] - bal[a]);
-    let t = `${s.name} (${fmtDate(s.created)})\n` + order.map((i) => `${nm[i]}: ${sgn(rp.totals[i])} ${unitOf(s)}${rp.S.tackenCent ? ", " + euro(bal[i]) : ""}`).join("\n");
+    const euroMode = isEuroSchnell(s);
+    let t = `${s.name} (${fmtDate(s.created)})\n` + order.map((i) => `${nm[i]}: ${euroMode ? euro(bal[i]) : `${sgn(rp.totals[i])} ${unitOf(s)}${rp.S.tackenCent ? ", " + euro(bal[i]) : ""}`}`).join("\n");
     const tr = DK.transfers(bal);
     if (rp.S.tackenCent && tr.length) t += "\n\nWer zahlt wem:\n" + tr.map(([a, b, x]) => `${nm[a]} → ${nm[b]}: ${euro(x)}`).join("\n");
     return t + "\n\nGeschrieben mit Kreuzdame";
@@ -968,19 +1200,23 @@
         if (st.solo) { stat[p].so++; if (st.soloWon) stat[p].sw++; }
       }
     });
-    const rk = reKontra([s]), skat = isSkat(s);
-    let h = `<section><h3>Punkte und Geld</h3><div class="pad scrolly"><table><thead><tr><th>Spieler</th><th></th><th>${unitOf(s)}</th>${S.tackenCent ? "<th>Betrag</th>" : ""}<th>Gewonnen</th><th>${skat ? "Allein&shy;spiele" : "Soli"}</th></tr></thead><tbody>`;
+    const rk = reKontra([s]), skat = isSkat(s), schnell = isSchnell(s), euroMode = isEuroSchnell(s);
+    // Gratisabend: „Wer zahlt wem“ gibt es erst, wenn der Abend beendet ist
+    if (!s.closed && KL.istProbe(LIC, s, KAUF_AKTIV)) {
+      return `<section><div class="empty"><h3>Abrechnung nach dem Beenden</h3><p class="muted">Beim Gratisabend zeigt die App „Wer zahlt wem“, sobald ihr ${schnell ? "das Spiel" : "den Abend"} beendet. Danach geht es nur mit der Vollversion weiter.</p><button class="btn primary" data-act="close">${schnell ? "Spiel" : "Abend"} beenden</button></div></section>`;
+    }
+    let h = `<section><h3>${euroMode ? "Geld" : "Punkte und Geld"}</h3><div class="pad scrolly"><table><thead><tr><th>Spieler</th><th></th>${euroMode ? "" : `<th>${unitOf(s)}</th>`}${S.tackenCent ? "<th>Betrag</th>" : ""}<th>Gewonnen</th>${schnell ? "" : `<th>${skat ? "Allein&shy;spiele" : "Soli"}</th>`}</tr></thead><tbody>`;
     nm.map((_, i) => i).sort((a, b) => bal[b] - bal[a]).forEach((i) => {
-      h += `<tr><td><span class="pn" style="${pc(acols[i])}">${esc(nm[i])}</span></td><td></td><td class="v ${cls(rp.totals[i])}">${sgn(rp.totals[i])}</td>${S.tackenCent ? `<td class="v ${cls(bal[i])}">${euro(bal[i])}</td>` : ""}<td class="v">${stat[i].w} / ${stat[i].g}</td><td class="v">${stat[i].sw} / ${stat[i].so}</td></tr>`;
+      h += `<tr><td><span class="pn" style="${pc(acols[i])}">${esc(nm[i])}</span></td><td></td>${euroMode ? "" : `<td class="v ${cls(rp.totals[i])}">${sgn(rp.totals[i])}</td>`}${S.tackenCent ? `<td class="v ${cls(bal[i])}">${euro(bal[i])}</td>` : ""}<td class="v">${stat[i].w} / ${stat[i].g}</td>${schnell ? "" : `<td class="v">${stat[i].sw} / ${stat[i].so}</td>`}</tr>`;
     });
-    h += `</tbody></table></div>${rk.re + rk.kontra ? `<p class="small muted">Re gewonnen: <b>${rk.re}</b> · Kontra gewonnen: <b>${rk.kontra}</b></p>` : ""}${rp.start.any ? `<p class="small muted">Inklusive Übertrag von vorherigen Abenden (${rp.start.unit === "euro" ? "in Euro" : "in " + unitOf(s)})${s.hideStart ? ", auch wenn er im Stand ausgeblendet ist" : ""}.</p>` : ""}${!skat && S.schreibweise === "nurGewinner" ? `<p class="small muted">Es wurden nur Gewinner-Tacken geschrieben. Der Betrag rechnet gegen den Durchschnitt der Runde.</p>` : ""}${skat ? `<p class="small muted">${S.zahlweise === "kasse" ? "Der Alleinspieler hat bei jedem Spiel von jedem Gegner kassiert bzw. an jeden gezahlt." : S.abrechnung === "differenz" ? "Abrechnung wie auf der Skatliste: Jeder zahlt jedem die Differenz der Punkte." : "Abrechnung gegen den Durchschnitt der Runde."} „Gewonnen“ zählt Spiele als Alleinspieler und Gegenspieler, ohne Ramsch.</p>` : ""}</section>`;
+    h += `</tbody></table></div>${rk.re + rk.kontra ? `<p class="small muted">Re gewonnen: <b>${rk.re}</b> · Kontra gewonnen: <b>${rk.kontra}</b></p>` : ""}${rp.start.any ? `<p class="small muted">Inklusive Übertrag von vorherigen Abenden (${rp.start.unit === "euro" ? "in Euro" : "in " + unitOf(s)})${s.hideStart ? ", auch wenn er im Stand ausgeblendet ist" : ""}.</p>` : ""}${schnell ? `<p class="small muted">Abgerechnet wird gegen den Durchschnitt: Ist die Summe aller Stände 0, zahlt jeder genau seinen Stand.</p>` : ""}${!skat && !schnell && S.schreibweise === "nurGewinner" ? `<p class="small muted">Es wurden nur Gewinner-Tacken geschrieben. Der Betrag rechnet gegen den Durchschnitt der Runde.</p>` : ""}${skat ? `<p class="small muted">${S.zahlweise === "kasse" ? "Der Alleinspieler hat bei jedem Spiel von jedem Gegner kassiert bzw. an jeden gezahlt." : S.abrechnung === "differenz" ? "Abrechnung wie auf der Skatliste: Jeder zahlt jedem die Differenz der Punkte." : "Abrechnung gegen den Durchschnitt der Runde."} „Gewonnen“ zählt Spiele als Alleinspieler und Gegenspieler, ohne Ramsch.</p>` : ""}</section>`;
     if (S.tackenCent) {
       const tr = DK.transfers(bal);
       h += `<section><h3>Wer zahlt wem?</h3>${tr.length ? `<div class="transfers">${tr.map(([a, b, x]) => `<div class="tr"><b class="pn" style="${pc(acols[a])}">${esc(nm[a])}</b><span class="muted">zahlt an</span><b class="pn" style="${pc(acols[b])}">${esc(nm[b])}</b><span class="amt">${euro(x)}</span></div>`).join("")}</div>` : `<p class="muted">Alle stehen auf null. Niemand muss zahlen.</p>`}
-        <p class="small muted">${fmtN(S.tackenCent)} Cent pro ${skat ? "Punkt" : "Tacken"}.${S.limitEuro ? ` Höchstbetrag ${euro(S.limitEuro * 100)} pro ${S.limitModus === "spiel" ? "Spiel" : "Abend"}.` : ""}</p>${capN.length ? `<p class="small" style="color:var(--gold);font-weight:600">Limit erreicht: ${capN.map((i) => esc(nm[i])).join(", ")} ${capN.length === 1 ? "zahlt" : "zahlen"} nur ${euro(S.limitEuro * 100)}. Die Gewinne sind anteilig gekürzt.</p>` : ""}</section>`;
+        <p class="small muted">${euroMode ? "Beträge in Euro eingetragen." : `${fmtN(S.tackenCent)} Cent pro ${skat || schnell ? "Punkt" : "Tacken"}.`}${S.limitEuro ? ` Höchstbetrag ${euro(S.limitEuro * 100)} pro ${S.limitModus === "spiel" ? "Spiel" : "Abend"}.` : ""}</p>${capN.length ? `<p class="small" style="color:var(--gold);font-weight:600">Limit erreicht: ${capN.map((i) => esc(nm[i])).join(", ")} ${capN.length === 1 ? "zahlt" : "zahlen"} nur ${euro(S.limitEuro * 100)}. Die Gewinne sind anteilig gekürzt.</p>` : ""}</section>`;
     }
     if (s.closed && !s.demo && (DATA.lastExport || 0) < (s.updated || 0)) {
-      h += `<div class="banner"><span><b>Abend beendet.</b> Jetzt eine Sicherung speichern? Ein Tipp, dann z. B. per WhatsApp an dich selbst schicken.</span><button class="btn small" data-act="export">Sicherung speichern</button></div>`;
+      h += `<div class="banner"><span><b>${schnell ? "Spiel" : "Abend"} beendet.</b> Jetzt eine Sicherung speichern? Ein Tipp, dann z. B. per WhatsApp an dich selbst schicken.</span><button class="btn small" data-act="export">Sicherung speichern</button></div>`;
     }
     h += `<section><div class="row"><button class="btn primary" data-act="share">Ergebnis teilen</button><button class="btn" data-act="copy">Kopieren</button></div></section>`;
     return h;
@@ -1031,6 +1267,21 @@
     return sitzSection(s) + `<section><div class="panel"><b>${esc(S.tackenCent ? limitText(S) : "Ohne Geld, kein Höchstbetrag")}</b></div>
       <div class="note">Diese Regeln gelten nur für diesen Abend. Wenn du etwas änderst, rechnet die App alle bisherigen Spiele neu.${diff.length ? ` Deine Standardregeln weichen ab bei: ${esc(diff.join(", "))}.` : ""}</div>
       <div class="row"><button class="btn small ${armed === "rules-from-default" ? "armed" : ""}" data-act="rules-from-default">${armed === "rules-from-default" ? "Wirklich? Alle Spiele werden neu gerechnet" : "Meine Standardregeln übernehmen"}</button><button class="btn small" data-act="rules-to-default">Als Standard speichern</button></div></section>` + (isSkat(s) ? skatSettingsForm(s.settings, "abend") : settingsForm(s.settings, "abend"));
+  }
+
+  /** Reiter „Regeln“ beim schnellen Spiel: nur Geld und Bock. */
+  function tabRegelnSchnell(s) {
+    const S = QS.normalizeSettings(s.settings), sc = "abend";
+    let h = `<section><div class="panel"><b>${esc(schnellRulesSummary(S))}</b></div>
+      <div class="note">Diese Regeln gelten nur für dieses Spiel. Wenn du etwas änderst, rechnet die App alle Einträge neu. Die Einheit (${S.einheit === "euro" ? "Euro-Beträge" : "Punkte"}) steht fest.</div></section>`;
+    if (lockOf(s)) return h + `<p class="small muted">Ohne Vollversion lassen sich die Regeln hier nicht mehr ändern.</p>`;
+    h += `<section class="sgroup"><header><h3>Geld</h3></header>${S.einheit === "euro" ? `<div class="srule wide"><p class="small muted">Ihr tragt die Beträge direkt in Euro ein.</p></div>` : numf(sc, "centProPunkt", S.centProPunkt, "Cent pro Punkt", "0 schaltet die Umrechnung in Euro aus.")}</section>
+      <section class="sgroup"><header><h3>Bock</h3></header>
+        ${sw(sc, "bock", S.bock, "Mit Bock spielen", "Beim Eintragen macht „löst Bockrunde aus“ die nächsten Spiele mehr wert. Die Stufe eines einzelnen Spiels lässt sich auch von Hand setzen.")}
+        ${S.bock ? numf(sc, "bockMult", S.bockMult, "Faktor pro Bock-Stufe", "Üblich ist ×2: Bock ×2, Doppelbock ×4.") + sel(sc, "bockMax", S.bockMax, "Höchste Stufe") + numf(sc, "bockLaenge", S.bockLaenge, "Spiele pro Bockrunde", "0 heißt so viele wie Spieler.") : ""}
+      </section>
+      <section><div class="row"><button class="btn small" data-act="rules-to-default">Als Standard für schnelle Spiele merken</button></div></section>`;
+    return h;
   }
 
   /* ---------- Einstellungen ---------- */
@@ -1198,6 +1449,7 @@
       <section class="sgroup"><header><h3>Papierkorb</h3><p class="small muted">Gelöschte Spiele und Abende bleiben ${TRASH_DAYS} Tage hier und lassen sich zurückholen.</p></header>
         <div class="srule wide"><div class="listed">${DATA.trash.length ? DATA.trash.map((t) => `<div class="row" style="justify-content:space-between;flex-wrap:nowrap"><span class="small" style="min-width:0">${t.type === "session" ? `Abend „${esc(t.session.name)}“ (${t.session.games.length} Spiele)` : `Spiel ${t.index + 1} aus „${esc(t.sessionName || "")}“`}<br><span class="muted">gelöscht ${agoText(Math.floor((Date.now() - t.ts) / 86400000))}</span></span><button class="btn small" data-act="trash-restore" data-id="${esc(t.id)}">Zurückholen</button></div>`).join("") : `<p class="small muted">Leer.</p>`}</div></div>
       </section>
+      ${KAUF_AKTIV ? `<section class="sgroup"><header><h3>Vollversion</h3></header><div class="srule wide"><p class="small">${LIC.voll ? "<b>Aktiv.</b> Danke für deinen Kauf!" : LIC.bestand ? "<b>Aktiv.</b> Ihr habt schon vor der Vollversion gespielt, deshalb bleibt alles frei." : LIC.probe ? "Gratisabend genutzt." : "Ein Abend ist gratis."}</p><div class="row"><a class="btn small" href="#vollversion">${LIC.voll || LIC.bestand ? "Details" : "Vollversion " + esc(kauf.preis || KL.PREIS)}</a>${LIC.voll ? "" : `<button class="btn small" data-act="kauf-restore">Käufe wiederherstellen</button>`}</div></div></section>` : ""}
       <section class="sgroup"><header><h3>Hilfe und Rechtliches</h3></header><div class="srule wide"><div class="row"><a class="btn small" href="#hilfe">Anleitung und Spielregeln</a><a class="btn small" href="#datenschutz">Datenschutz</a><a class="btn small" href="#impressum">Impressum</a></div></div></section>
       <p class="small muted">Kreuzdame ${APP_VERSION}${isNative ? " · App" : " · Browser"}</p></main>`;
   }
@@ -1212,7 +1464,8 @@
   }
   /** Der passende Rechenkern für einen Einstellungsbereich. */
   function scopeKernel(scope) {
-    return scope === "skat" || (scope === "abend" && isSkat(current())) ? SK : DK;
+    if (scope === "abend") return kernel(current());
+    return scope === "skat" ? SK : DK;
   }
   function touchScope(scope) {
     if (scope === "abend") { const s = current(); if (s) s.updated = Date.now(); }
@@ -1294,6 +1547,13 @@
   }
   function newDraft(s, editIndex) {
     if (isSkat(s)) return newSkatDraft(s, editIndex);
+    if (isSchnell(s)) {
+      const active = s.players.map((_, i) => i);
+      if (editIndex == null) return { kind: "schnell", active, qvals: {}, bock: null, ausloeser: false, editIndex: null };
+      const g = s.games[editIndex], qvals = {};
+      for (const [p, v] of Object.entries(g.werte || {})) if (v) qvals[p] = String(v).replace(".", ",");
+      return { kind: "schnell", active, qvals, bock: g.bock == null ? null : g.bock, ausloeser: !!g.ausloeser, editIndex };
+    }
     if (editIndex != null) {
       const g = JSON.parse(JSON.stringify(s.games[editIndex]));
       const dvals = {};
@@ -1327,6 +1587,13 @@
   }
   function draftGame() {
     if (isSkat(current())) return skatDraftGame(draft);
+    if (isSchnell(current())) {
+      const werte = {};
+      for (const p of draft.active) { const v = parseNum(draft.qvals[p]); if (v) werte[p] = v; }
+      const g = { kind: "schnell", active: draft.active.slice(), werte, bock: draft.bock == null ? null : draft.bock };
+      if (draft.ausloeser) g.ausloeser = true;
+      return g;
+    }
     const g = JSON.parse(JSON.stringify(draft));
     delete g.editIndex;
     if (g.kind === "direkt") {
@@ -1353,6 +1620,7 @@
     const root = $("#sheet");
     const s = current();
     if (!draft || !s) { root.innerHTML = ""; return; }
+    if (isSchnell(s)) { renderSheetSchnell(root, s); return; }
     const skat = isSkat(s), tableSize = skat ? 3 : 4;
     const S = kernel(s).normalizeSettings(s.settings), nm = names(s), n = nm.length, d = draft, dcols = sessionColors(s);
     const solo = d.kind === "solo", direkt = d.kind === "direkt";
@@ -1411,6 +1679,58 @@
     if (inner) inner.scrollTop = keep;
     updatePreview();
   }
+  /** Eingabe beim schnellen Spiel: Betrag je Spieler, Bock-Stufe, Bock-Auslöser. */
+  function renderSheetSchnell(root, s) {
+    const S = QS.normalizeSettings(s.settings), nm = names(s), d = draft, dcols = sessionColors(s);
+    const euroMode = S.einheit === "euro", auto = draftLevel(s);
+    let h = `<div class="sheet" data-act="sheet-bg"><div class="inner" role="dialog" aria-modal="true" aria-labelledby="sh-t"><div class="wrap">
+      <header><h2 id="sh-t">${d.editIndex != null ? `Spiel ${d.editIndex + 1} ändern` : `Spiel ${s.games.length + 1} eintragen`}</h2><button class="iconbtn" data-act="close-sheet" aria-label="Schließen">✕</button></header>
+      <section><span class="label">${euroMode ? "Beträge in Euro" : "Punkte"} je Spieler</span>
+        <div class="listed">${d.active.map((i) => `<div class="lrow" style="grid-template-columns:minmax(0,1fr) 110px auto"><label for="qv-${i}" class="pn" style="${pc(dcols[i])};justify-self:start">${esc(nm[i])}</label>
+          <input class="input numin" id="qv-${i}" data-qv="${i}" inputmode="decimal" autocomplete="off" placeholder="0" value="${esc(d.qvals[i] ?? "")}">
+          <button class="iconbtn" data-act="qv-sign" data-i="${i}" aria-label="Vorzeichen von ${esc(nm[i])} umdrehen">±</button></div>`).join("")}</div>
+        <p class="small muted" id="qv-sum"></p>
+        <div class="row"><button class="btn small" data-act="qv-rest">Leeres Feld ausgleichen</button></div>
+        <p class="small muted">Mit ± drehst du das Vorzeichen. „Ausgleichen“ füllt das eine leere Feld so, dass die Summe 0 ist.</p></section>`;
+    if (S.bock) {
+      const opts = [["auto", `Automatisch${auto ? ": " + QS.BOCK_NAMES[auto] : ""}`], ["0", "Kein Bock"]];
+      for (let l = 1; l <= S.bockMax; l++) opts.push([String(l), `${QS.BOCK_NAMES[l]} ×${fmtN(Math.pow(S.bockMult, l))}`]);
+      const cur = d.bock == null ? "auto" : String(d.bock);
+      h += `<section><span class="label">Bock bei diesem Spiel</span><div class="chips">${opts.map(([v, l]) => `<button class="chip" data-act="q-bock" data-v="${v}" aria-pressed="${cur === v}">${esc(l)}</button>`).join("")}</div>
+        <label class="row" style="justify-content:space-between"><span>Löst eine Bockrunde aus</span><span class="switch"><input type="checkbox" data-d="qausl" ${d.ausloeser ? "checked" : ""}><span></span></span></label>
+        <p class="small muted">Eine Bockrunde hat ${S.bockLaenge || nm.length} Spiele. „Automatisch“ nimmt die Stufe aus der laufenden Bockrunde.</p></section>`;
+    }
+    h += `<div class="footer"><div class="preview" id="d-prev"></div><div class="row">${d.editIndex != null ? `<button class="btn danger" data-act="del-game">Löschen</button>` : ""}<button class="btn" data-act="close-sheet">Abbrechen</button><button class="btn primary" style="flex:1" data-act="save-game" id="d-save">Speichern</button></div></div>
+      </div></div></div>`;
+    const keep = root.querySelector(".inner") ? root.querySelector(".inner").scrollTop : 0;
+    root.innerHTML = h;
+    const inner = root.querySelector(".inner");
+    if (inner) inner.scrollTop = keep;
+    updatePreview();
+  }
+  function schnellPreview(s, el) {
+    const nm = names(s), S = QS.normalizeSettings(s.settings), g = draftGame(), euroMode = S.einheit === "euro";
+    const probs = QS.validateGame(g, nm.length);
+    const sv = $("#d-save");
+    if (sv) sv.disabled = probs.length > 0;
+    const sum = QS.summe(g), se = $("#qv-sum");
+    if (se) se.textContent = sum === 0 ? "Summe 0: passt." : `Summe ${euroMode ? euro(Math.round(sum * 100)) : sgn(sum)}. Das geht auch, abgerechnet wird dann gegen den Durchschnitt.`;
+    if (probs.length) { el.innerHTML = `<div class="err">${esc(probs[0])}</div>`; return; }
+    const level = g.bock == null ? draftLevel(s) : g.bock;
+    const r = QS.evalGame(g, S, level);
+    const cent = !euroMode && S.centProPunkt;
+    el.innerHTML = `${r.mult !== 1 ? `<div class="small" style="color:var(--gold);font-weight:700">${esc(QS.BOCK_NAMES[r.level] || "Bock")}: alles ×${fmtN(r.mult)}</div>` : ""}${g.ausloeser && S.bock ? `<div class="small" style="font-weight:600">Danach kommt eine Bockrunde.</div>` : ""}
+      <div class="small">${g.active.map((p) => `${esc(nm[p])} <b class="num ${cls(r.scores[p] || 0)}">${fmtPt(s, r.scores[p] || 0)}${euroMode ? " €" : ""}</b>${cent ? ` <span class="muted num">(${euro((r.scores[p] || 0) * cent)})</span>` : ""}`).join(" · ")}</div>`;
+  }
+  /** Füllt genau ein leeres Feld so, dass die Summe 0 ist. */
+  function schnellRest() {
+    const leer = draft.active.filter((p) => String(draft.qvals[p] ?? "").trim() === "");
+    if (leer.length !== 1) { toast(leer.length ? "Lass genau ein Feld leer, dann füllt die App es aus." : "Lass ein Feld leer, dann füllt die App es aus."); return; }
+    const rest = -draft.active.reduce((a, p) => a + parseNum(draft.qvals[p]), 0);
+    draft.qvals[leer[0]] = String(Math.round(rest * 100) / 100).replace(".", ",");
+    renderSheet();
+  }
+
   /** Eingabe „Direkt“: Beträge pro Spieler (Doppelkopf und Skat). */
   function direktSection(S, d, nm, dcols, word) {
     const unit = d.dunit === "euro" && S.tackenCent ? "euro" : "tacken";
@@ -1551,6 +1871,7 @@
     const el = $("#d-prev");
     if (!s || !el || !draft) return;
     if (isSkat(s)) { skatPreview(s, el); return; }
+    if (isSchnell(s)) { schnellPreview(s, el); return; }
     const nm = names(s);
     const g = draftGame();
     const S = DK.normalizeSettings(s.settings);
@@ -1589,7 +1910,12 @@
     const g = draftGame();
     const K = kernel(s), KS = K.normalizeSettings(s.settings);
     if (K.validateGame(g, s.players.length, KS).length) return;
-    if (!isSkat(s) && g.kind !== "direkt" && g.tacken === "") g.tacken = 0;
+    // Gratisabend: abgelaufen oder schon vergeben, dann wird nichts gespeichert
+    const why = lockOf(s);
+    if (why) { closeSheet(); kaufZeigen(why); return; }
+    const probeNeu = KL.probeStarten(LIC, s, Date.now(), KAUF_AKTIV);
+    if (probeNeu) licSave();
+    if (!isSkat(s) && !isSchnell(s) && g.kind !== "direkt" && g.tacken === "") g.tacken = 0;
     // Überreizt: das Ergebnis steht fest, auch wenn „gewonnen“ angetippt war
     if (isSkat(s) && g.kind === "spiel" && SK.spielwert(g, KS).ueberreizt) g.won = false;
     const idx = draft.editIndex;
@@ -1600,9 +1926,12 @@
     render();
     const rp = replayOf(s);
     const r = rp.results[idx != null ? idx : rp.results.length - 1];
-    toast(idx != null ? "Geändert. Alles ist neu gerechnet." : r && r.triggers.length ? "Gespeichert. Bockrunde kommt!" : "Gespeichert");
+    if (probeNeu) toast(`Gespeichert. Dein Gratisabend läuft jetzt, ${KL.PROBE_STUNDEN} Stunden lang oder bis ihr ihn beendet.`, { label: "OK", ms: 9000, run: () => {} });
+    else toast(idx != null ? "Geändert. Alles ist neu gerechnet." : r && r.triggers.length ? "Gespeichert. Bockrunde kommt!" : "Gespeichert");
   }
   function deleteGame(s, idx) {
+    const why = lockOf(s);
+    if (why) { closeSheet(); kaufZeigen(why); return; }
     const removed = s.games.splice(idx, 1)[0];
     s.bockExtra = s.bockExtra.map((e) => (e.afterGame >= idx ? Object.assign({}, e, { afterGame: e.afterGame - 1 }) : e));
     // Sitzordnungs-Wechsel nach dem gelöschten Spiel rücken eins nach vorne (und beim Zurückholen wieder zurück)
@@ -1661,15 +1990,27 @@
     if (a === "sheet-bg") { if (e.target === el) closeSheetSoft(); return; }
     if (armed && a !== armed && !(a === "restore" && armed === "restore-" + el.dataset.i)) armed = null;
     const d = draft;
+    // Änderungen an einem gesperrten Abend (Gratisabend vorbei, Beispielabend ohne Vollversion) führen zur Kaufseite
+    const AENDERT_ABEND = ["new-game", "edit-game", "save-game", "del-game", "reopen", "start-edit", "start-save", "bock-add", "bock-del", "bock-undo", "sitz-edit", "sitz-save", "rules-from-default"];
+    if (route === "abend" && s && (AENDERT_ABEND.includes(a) || ((a === "list-add" || a === "list-del") && el.dataset.scope === "abend")) && guard(s)) return;
+    if (a === "defaults-to-session" && guard(DATA.sessions[el.dataset.id])) return;
     switch (a) {
       case "demo": makeDemo(); break;
+      case "neu-schnell": initNeu("schnell"); go("neu"); break;
+      case "neu-einheit": neu.einheit = el.dataset.v === "euro" ? "euro" : "punkte"; render(); break;
+      case "kauf-zeigen": kaufZeigen(s ? lockOf(s) : null); break;
+      case "kauf-kaufen": kaufen(); break;
+      case "kauf-restore": kaufWiederherstellen(); break;
+      case "qv-sign": { const i = +el.dataset.i; d.qvals[i] = flipSign(d.qvals[i]); renderSheet(); break; }
+      case "qv-rest": schnellRest(); break;
+      case "q-bock": d.bock = el.dataset.v === "auto" ? null : +el.dataset.v; renderSheet(); break;
       case "show-all": showAllSessions = true; render(); break;
       case "neu-add": addPlayer(el.dataset.name); render(); break;
       case "neu-del": { const i = +el.dataset.i; neu.players.splice(i, 1); if (neu.startDealer === i) neu.startDealer = 0; else if (neu.startDealer > i) neu.startDealer--; render(); break; }
       case "neu-up": { const i = +el.dataset.i; if (i > 0) { [neu.players[i - 1], neu.players[i]] = [neu.players[i], neu.players[i - 1]]; if (neu.startDealer === i) neu.startDealer = i - 1; else if (neu.startDealer === i - 1) neu.startDealer = i; } render(); break; }
       case "neu-dealer": neu.startDealer = +el.dataset.i; render(); break;
-      case "neu-start": startAbend(); break;
-      case "neu-game": neu.game = el.dataset.v === "skat" ? "skat" : "doppelkopf"; render(); break;
+      case "neu-start": if (!KL.istVoll(LIC, KAUF_AKTIV) && LIC.probe) { kaufZeigen("kauf"); break; } startAbend(); break;
+      case "neu-game": neu.game = ["skat", "schnell"].includes(el.dataset.v) ? el.dataset.v : "doppelkopf"; render(); break;
       case "set-game": setGame = el.dataset.v === "skat" ? "skat" : "doppelkopf"; render(); break;
       case "neu-unit": neu.startUnit = el.dataset.v; neu.startOpen = true; render(); break;
       case "neu-sign": { const k = neu.players[+el.dataset.i].toLowerCase(); neu.startVals[k] = flipSign(neu.startVals[k]); neu.startOpen = true; render(); break; }
@@ -1693,7 +2034,11 @@
       case "new-game": openSheet(null); break;
       case "edit-game": openSheet(+el.dataset.i); break;
       case "close-sheet": closeSheet(); break;
-      case "close": s.closed = true; s.updated = Date.now(); save({ snapshot: true }); tab = "abrechnung"; render(); toast("Abend beendet. Hier ist die Abrechnung."); break;
+      case "close":
+        // Den Gratisabend zu beenden ist endgültig: erst nachfragen
+        if (KL.istProbe(LIC, s, KAUF_AKTIV) && armed !== "close") { armed = "close"; tab = "stand"; render(); break; }
+        armed = null;
+        s.closed = true; s.updated = Date.now(); save({ snapshot: true }); tab = "abrechnung"; render(); toast(`${isSchnell(s) ? "Spiel" : "Abend"} beendet. Hier ist die Abrechnung.`); break;
       case "reopen": s.closed = false; s.updated = Date.now(); save(); render(); break;
       case "del-session":
         if (armed === "del-session") {
@@ -1725,10 +2070,10 @@
         break;
       }
       case "rules-to-default": {
-        const key = isSkat(s) ? "skatDefaults" : "defaults", old = DATA[key];
+        const key = isSkat(s) ? "skatDefaults" : isSchnell(s) ? "schnellDefaults" : "defaults", old = DATA[key];
         DATA[key] = JSON.parse(JSON.stringify(s.settings));
         save();
-        toast(`Als Standard für ${isSkat(s) ? "Skat" : "Doppelkopf"} gespeichert`, { label: "Rückgängig", run: () => { DATA[key] = old; save(); render(); } });
+        toast(`Als Standard für ${isSchnell(s) ? "schnelle Spiele" : GAME_NAMES[gameOf(s)]} gespeichert`, { label: "Rückgängig", run: () => { DATA[key] = old; save(); render(); } });
         break;
       }
       case "list-add": {
@@ -1887,6 +2232,7 @@
       return;
     }
     if (el.dataset.dv != null && draft) { draft.dvals[+el.dataset.dv] = el.value; updatePreview(); return; }
+    if (el.dataset.qv != null && draft) { draft.qvals[+el.dataset.qv] = el.value; updatePreview(); return; }
     if (el.dataset.d === "tacken") { draft.tacken = el.value.replace(/[^0-9]/g, "").slice(0, 4); if (el.value !== draft.tacken) el.value = draft.tacken; updatePreview(); document.querySelectorAll('[data-act="d-tset"]').forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.v === draft.tacken))); }
   });
 
@@ -1906,6 +2252,7 @@
       return;
     }
     if (el.dataset.d === "dbock") { draft.dbock = el.checked; updatePreview(); return; }
+    if (el.dataset.d === "qausl") { draft.ausloeser = el.checked; updatePreview(); return; }
     if (el.dataset.player) {
       const p = DATA.players.find((x) => x.id === el.dataset.player);
       const v = el.value.trim().replace(/\s+/g, " ").slice(0, 24);
@@ -1933,6 +2280,7 @@
       render();
       return;
     }
+    if ((el.dataset.set || el.dataset.list) && el.dataset.scope === "abend" && guard(current())) return;
     if (el.dataset.set && el.dataset.scope) {
       const S = scopeSettings(el.dataset.scope);
       if (!S) return;
@@ -1989,8 +2337,11 @@
   }
 
   load();
+  licInit();
   parseHash();
   render();
   requestPersist();
   nativeRestore();
+  // Ohne Vollversion den Store im Hintergrund fragen: Preis laden, Käufe von früher erkennen
+  if (KAUF_AKTIV && !LIC.voll && !LIC.bestand) setTimeout(kaufInit, 1500);
 })();

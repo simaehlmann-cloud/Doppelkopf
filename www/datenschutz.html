@@ -66,6 +66,9 @@ keine Analyse- oder Trackingdienste, keine Werbung und keine Weitergabe von Date
   <li>gelöschte Spiele und Abende für 30 Tage im Papierkorb, damit sie sich zurückholen lassen</li>
   <li>automatische Sicherungen der letzten Stände und das Datum der letzten Sicherungsdatei
     (für die Erinnerung ans Sichern)</li>
+  <li>nur in der App aus dem Play Store bzw. App Store: ob die Vollversion freigeschaltet ist,
+    welcher Abend der Gratisabend ist und wann er begonnen hat (getrennt von den Spieldaten,
+    nicht in Sicherungsdateien)</li>
 </ul>
 <p>Die Daten werden über die Browser-Technik <em>localStorage</em> im geschützten
 Speicher der App bzw. des Browsers abgelegt. In der installierten App für Android und iOS
@@ -97,8 +100,11 @@ zugeschnitten, stark verkleinert und nur auf dem Gerät gespeichert.</p>
 dass sich der Bildschirm abschaltet. Dabei werden keine Daten verarbeitet.</p>
 
 <h2>6. Verbindungen ins Internet</h2>
-<p>Die installierte App baut von sich aus keine Netzwerkverbindungen auf. Sie enthält keine
-externen Bibliotheken, keine Schriftarten von Fremdservern und keine eingebetteten Inhalte.</p>
+<p>Die installierte App baut von sich aus keine Netzwerkverbindungen zu Servern des Anbieters
+oder Dritter auf. Sie enthält keine Analyse- oder Werbebibliotheken, keine Schriftarten von
+Fremdservern und keine eingebetteten Inhalte. Für den Kauf der Vollversion fragt sie den
+Bezahldienst des Systems (Google Play bzw. Apple App Store) über dessen Schnittstelle auf dem
+Gerät, ob die Vollversion gekauft wurde, und lädt dort den Preis (siehe Abschnitt 7).</p>
 <p><strong>Browser-Version:</strong> Rufen Sie Kreuzdame im Browser auf, werden die Dateien der App
 von GitHub Pages geladen (GitHub Inc., 88 Colin P. Kelly Jr. Street, San Francisco, CA 94107, USA).
 Dabei verarbeitet GitHub technisch notwendige Zugriffsdaten, insbesondere Ihre IP-Adresse,
@@ -114,6 +120,12 @@ auch offline aus dem Zwischenspeicher des Browsers.</p>
 <p>Beim Herunterladen der App über einen App-Vertrieb verarbeitet dessen Betreiber eigenständig
 Daten (etwa Konto, Gerät und Zeitpunkt des Downloads). Darauf hat der Anbieter dieser App
 keinen Einfluss. Es gelten die Datenschutzbestimmungen des jeweiligen Betreibers.</p>
+<p><strong>Kauf der Vollversion:</strong> Die Vollversion kaufen Sie über Google Play bzw. den
+Apple App Store. Bezahlung, Rechnung und Widerruf wickelt allein der jeweilige Betreiber ab;
+er verarbeitet dabei Ihr Konto und Ihre Zahlungsdaten in eigener Verantwortung. Der Anbieter
+dieser App erhält keine Zahlungsdaten und keine Angaben zu Ihrer Person. Die App erfährt vom
+Store nur, ob die Vollversion gekauft wurde, und speichert das auf dem Gerät. Im Browser gibt es
+keinen Kauf.</p>
 
 <h2>8. Ihre Rechte</h2>
 <p>Ihnen stehen die Rechte auf Auskunft, Berichtigung, Löschung, Einschränkung der Verarbeitung,
