@@ -11,7 +11,7 @@
   /** Eingebaute Bock-Auslöser, die die App selbst erkennt. */
   const AUTO_TRIGGERS = {
     soloVerloren: "Solo verloren",
-    reKontra: "Re und Kontra angesagt",
+    gegenansage: "Gegenansage (mindestens ×2)",
     nullTacken: "Spiel mit 0 Tacken",
   };
 
@@ -29,14 +29,14 @@
       pflichtAnzahl: 1,
       pflichtGeberBleibt: true,
       // Wertung
-      tackenCent: 5,
+      tackenCent: 10,
       soloModus: "standard", // standard (×3) | doppelt (Spielwert ×2, dann ×3)
       schreibweise: "nullsumme", // nullsumme | nurGewinner
       aussetzerImSolo: false, // Aussetzer zählt im Solo als Gegenspieler
-      faktoren: [
-        { id: "re", name: "Re angesagt", mult: 2, on: true },
-        { id: "kontra", name: "Kontra angesagt", mult: 2, on: true },
-      ],
+      // Pflichtansage: einfaches Re/Kontra zählt nicht. Gegenansage ×2, dann Sub ×2, dann In ×2.
+      subErlaubt: true,
+      inErlaubt: true,
+      faktoren: [], // eigene Faktoren, z. B. { id, name: "Schweinchen", mult: 2, on: true }
       zusatz: [
         { id: "fuchs", name: "Fuchs gefangen", tacken: 1, on: true },
         { id: "doppelkopf", name: "Voller (Doppelkopf)", tacken: 1, on: true },
@@ -48,7 +48,7 @@
       bockMult: 2,
       bockMax: 2,
       bockModus: "stapeln", // stapeln | anhaengen
-      bockAuto: { soloVerloren: true, reKontra: true, nullTacken: true },
+      bockAuto: { soloVerloren: true, gegenansage: true, nullTacken: true },
       bockEigene: [{ id: "herzfehl", name: "Herz-Fehl geht durch", on: true }],
       // Sonstiges
       wachHalten: true,
@@ -61,9 +61,14 @@
     const d = defaultSettings();
     const out = Object.assign({}, d, s || {});
     out.bockAuto = Object.assign({}, d.bockAuto, (s && s.bockAuto) || {});
+    // Version 2.0 hieß der Auslöser noch "reKontra"
+    if (s && s.bockAuto && "reKontra" in s.bockAuto && !("gegenansage" in s.bockAuto)) out.bockAuto.gegenansage = !!s.bockAuto.reKontra;
+    delete out.bockAuto.reKontra;
     for (const k of ["faktoren", "zusatz", "bockEigene"]) {
       if (!Array.isArray(out[k])) out[k] = d[k];
     }
+    // Version 2.0 hatte "Re angesagt ×2" und "Kontra angesagt ×2" als Faktoren; das macht jetzt der ×2-Knopf.
+    out.faktoren = out.faktoren.filter((f) => !(f && (f.id === "re" || f.id === "kontra")));
     out.tackenCent = num(out.tackenCent, 0, 1000, d.tackenCent);
     out.bockMult = num(out.bockMult, 1, 10, 2);
     out.bockMax = Math.round(num(out.bockMax, 1, 4, 2));
@@ -85,6 +90,19 @@
     if (n === 5) return [dealer];
     if (n === 6) return [dealer, (dealer + 3) % 6];
     return null;
+  }
+
+  /** Stufen der Verdoppelung, die in dieser Runde erlaubt sind. */
+  function dopplungsStufen(S) {
+    const st = ["Gegenansage"];
+    if (S.subErlaubt) st.push("Sub");
+    if (S.inErlaubt) st.push("In");
+    return st;
+  }
+  /** Anzahl der gültigen Verdoppelungen eines Spiels (begrenzt durch die Einstellungen). */
+  function dopplungen(g, S) {
+    const d = Math.round(Number(g.dopplungen) || 0);
+    return Math.max(0, Math.min(d, dopplungsStufen(S).length));
   }
 
   /** Grundwert eines Spiels in Tacken (vor Faktoren). */
@@ -109,6 +127,12 @@
     const base = baseTacken(g, S);
     const parts = [];
     let mult = 1;
+    const dop = dopplungen(g, S);
+    if (dop > 0) {
+      const m = Math.pow(2, dop);
+      mult *= m;
+      parts.push({ label: dopplungsStufen(S).slice(0, dop).join(", "), mult: m });
+    }
     for (const f of S.faktoren) {
       if ((g.faktoren || []).includes(f.id)) {
         const m = Number(f.mult) || 1;
@@ -159,8 +183,7 @@
     const t = [];
     const a = S.bockAuto || {};
     if (a.soloVerloren && g.kind === "solo" && !g.soloWon) t.push(AUTO_TRIGGERS.soloVerloren);
-    const f = g.faktoren || [];
-    if (a.reKontra && f.includes("re") && f.includes("kontra")) t.push(AUTO_TRIGGERS.reKontra);
+    if (a.gegenansage && dopplungen(g, S) > 0) t.push(AUTO_TRIGGERS.gegenansage);
     if (a.nullTacken && r.base === 0) t.push(AUTO_TRIGGERS.nullTacken);
     for (const id of g.bockHand || []) {
       const e = S.bockEigene.find((x) => x.id === id);
@@ -312,7 +335,7 @@
   }
 
   const api = {
-    BOCK_NAMES, AUTO_TRIGGERS, uid, defaultSettings, normalizeSettings, sitOut, baseTacken,
+    BOCK_NAMES, AUTO_TRIGGERS, uid, dopplungsStufen, dopplungen, defaultSettings, normalizeSettings, sitOut, baseTacken,
     evalGame, bockTriggers, replay, balances, transfers, pflichtOffen, validateGame, euro,
   };
   if (typeof module !== "undefined" && module.exports) module.exports = api;

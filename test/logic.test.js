@@ -18,9 +18,35 @@ test("Zusatztacken und freie Zusatztacken zählen zum Grundwert", () => {
   assert.equal(r.base, 3 + 2 + 1 - 1);
 });
 
-test("Faktoren multiplizieren: Re ×2 und Kontra ×2 = ×4", () => {
-  const r = DK.evalGame(normal({ faktoren: ["re", "kontra"] }), S(), 0, []);
-  assert.equal(r.value, 12);
+test("Verdoppeln: Gegenansage ×2, Sub ×4, In ×8, danach Schluss", () => {
+  assert.equal(DK.evalGame(normal({ dopplungen: 0 }), S(), 0, []).value, 3);
+  assert.equal(DK.evalGame(normal({ dopplungen: 1 }), S(), 0, []).value, 6);
+  assert.equal(DK.evalGame(normal({ dopplungen: 2 }), S(), 0, []).value, 12);
+  assert.equal(DK.evalGame(normal({ dopplungen: 3 }), S(), 0, []).value, 24);
+  assert.equal(DK.evalGame(normal({ dopplungen: 5 }), S(), 0, []).value, 24);
+});
+
+test("Ohne In bzw. ohne Sub und In endet das Verdoppeln früher", () => {
+  assert.equal(DK.evalGame(normal({ dopplungen: 3 }), DK.normalizeSettings({ inErlaubt: false }), 0, []).value, 12);
+  assert.equal(DK.evalGame(normal({ dopplungen: 3 }), DK.normalizeSettings({ inErlaubt: false, subErlaubt: false }), 0, []).value, 6);
+  assert.deepEqual(DK.dopplungsStufen(DK.normalizeSettings({ subErlaubt: false })), ["Gegenansage", "In"]);
+});
+
+test("Eigene Faktoren multiplizieren zusätzlich", () => {
+  const St = DK.normalizeSettings({ faktoren: [{ id: "x", name: "Schweinchen", mult: 2, on: true }] });
+  assert.equal(DK.evalGame(normal({ dopplungen: 1, faktoren: ["x"] }), St, 0, []).value, 12);
+});
+
+test("Standard: 10 Cent pro Tacken, keine vorgegebenen Faktoren", () => {
+  assert.equal(S().tackenCent, 10);
+  assert.deepEqual(S().faktoren, []);
+});
+
+test("Gegenansage löst Bock aus, alter Auslöser-Name wird übernommen", () => {
+  const rp = DK.replay(session([normal({ dopplungen: 1 }), normal()]));
+  assert.deepEqual(rp.results[0].triggers, ["Gegenansage (mindestens ×2)"]);
+  assert.equal(rp.results[1].level, 1);
+  assert.equal(DK.normalizeSettings({ bockAuto: { reKontra: false } }).bockAuto.gegenansage, false);
 });
 
 test("Solo gewonnen: Solist ×3, Gegner je −1", () => {
@@ -107,7 +133,7 @@ test("Pflichtsolo: Geber gibt noch einmal", () => {
 });
 
 test("Summe aller Punkte ist bei Nullsumme immer null", () => {
-  const games = [normal(), solo({ soloWon: false, faktoren: ["re"] }), normal({ winners: [2, 3], zusatz: { alten: 1 } }), solo({ soloist: 2 })];
+  const games = [normal(), solo({ soloWon: false, dopplungen: 2 }), normal({ winners: [2, 3], zusatz: { alten: 1 } }), solo({ soloist: 2 })];
   const rp = DK.replay(session(games));
   assert.equal(sum(rp.totals), 0);
 });
@@ -139,4 +165,9 @@ test("Eingabe-Prüfung", () => {
 test("Euro-Format", () => {
   assert.equal(DK.euro(125), "1,25 €");
   assert.equal(DK.euro(-5), "−0,05 €");
+});
+
+test("Alte Re/Kontra-Faktoren aus Version 2.0 werden entfernt", () => {
+  const St = DK.normalizeSettings({ faktoren: [{ id: "re", name: "Re angesagt", mult: 2, on: true }, { id: "y", name: "Eigen", mult: 3, on: true }] });
+  assert.deepEqual(St.faktoren.map((f) => f.id), ["y"]);
 });

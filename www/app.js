@@ -2,7 +2,7 @@
 (function () {
   "use strict";
   const DK = window.DK;
-  const APP_VERSION = "2.0.0";
+  const APP_VERSION = "2.1.0";
   const LS_KEY = "kreuzdame.v2";
   const BK_KEY = "kreuzdame.sicherungen";
   const MON = ["Jan", "Feb", "Mär", "Apr", "Mai", "Jun", "Jul", "Aug", "Sep", "Okt", "Nov", "Dez"];
@@ -347,6 +347,7 @@
   function rulesSummary(S) {
     const p = [];
     p.push(S.tackenCent ? `${fmtN(S.tackenCent)} Cent pro Tacken` : "ohne Geld");
+    p.push("Verdoppeln bis " + DK.dopplungsStufen(S).slice(-1)[0] + " (×" + Math.pow(2, DK.dopplungsStufen(S).length) + ")");
     const f = S.faktoren.filter((x) => x.on).map((x) => `${x.name} ×${fmtN(Number(x.mult))}`);
     if (f.length) p.push(f.join(", "));
     p.push(S.bock ? `Bock bis ${DK.BOCK_NAMES[S.bockMax]}` : "ohne Bock");
@@ -566,7 +567,11 @@
       ${sel(scope, "soloModus", S.soloModus, "Wert eines Solos")}
       ${sw(scope, "aussetzerImSolo", S.aussetzerImSolo, "Aussetzer zahlt beim Solo mit", "Er zählt dann als weiterer Gegenspieler, der Solist bekommt bzw. zahlt das Vierfache.")}
     </section>
-    <section class="sgroup"><header><h3>Faktoren</h3><p class="small muted">Werden beim Eintragen angetippt und multipliziert. Beispiel: 3 Tacken, Re ×2 und Kontra ×2 ergibt 12.</p></header>
+    <section class="sgroup"><header><h3>Ansagen und Verdoppeln</h3><p class="small muted">Ihr spielt mit Pflichtansage: Ein einfaches Re oder Kontra zählt nicht. Re auf Kontra (oder Kontra auf Re) verdoppelt, danach kann noch Sub und zuletzt In kommen. Beispiel: 3 Tacken mit Sub ergibt 12.</p></header>
+      ${sw(scope, "subErlaubt", S.subErlaubt, "„Sub“ erlaubt (nochmal ×2)")}
+      ${sw(scope, "inErlaubt", S.inErlaubt, "„In“ erlaubt (nochmal ×2, danach ist Schluss)")}
+    </section>
+    <section class="sgroup"><header><h3>Eigene Faktoren</h3><p class="small muted">Für weitere Hausregeln, die den Spielwert vervielfachen. Werden beim Eintragen angetippt.</p></header>
       ${listEditor(scope, "faktoren", S.faktoren, "mult", "Faktor", "Faktor hinzufügen")}
     </section>
     <section class="sgroup"><header><h3>Zusatztacken</h3><p class="small muted">Werden beim Eintragen angetippt und zum Spielwert addiert. Der Wert sagt, wie viele Tacken ein Antippen bringt.</p></header>
@@ -579,7 +584,7 @@
       ${sel(scope, "bockModus", S.bockModus, "Neue Bockrunde während einer Bockrunde")}
       <div class="srule wide"><div class="txt"><b>Erkennt die App selbst</b></div></div>
       ${sw(scope, "bockAuto.soloVerloren", S.bockAuto.soloVerloren, DK.AUTO_TRIGGERS.soloVerloren)}
-      ${sw(scope, "bockAuto.reKontra", S.bockAuto.reKontra, DK.AUTO_TRIGGERS.reKontra, "Wenn die Faktoren „Re“ und „Kontra“ beide angetippt sind.")}
+      ${sw(scope, "bockAuto.gegenansage", S.bockAuto.gegenansage, DK.AUTO_TRIGGERS.gegenansage, "Wenn beim Eintragen mindestens einmal ×2 gedrückt wurde.")}
       ${sw(scope, "bockAuto.nullTacken", S.bockAuto.nullTacken, DK.AUTO_TRIGGERS.nullTacken)}
       <div class="srule wide"><div class="txt"><b>Zum Antippen beim Eintragen</b><div class="hint">Eigene Auslöser, z. B. „Herz-Fehl geht durch“.</div></div></div>
       ${listEditor(scope, "bockEigene", S.bockEigene, null, null, "Auslöser hinzufügen")}
@@ -635,7 +640,7 @@
   function newDraft(s, editIndex) {
     if (editIndex != null) {
       const g = JSON.parse(JSON.stringify(s.games[editIndex]));
-      return Object.assign({ zusatz: {}, zusatzFrei: 0, faktoren: [], bockHand: [] }, g, { editIndex, tacken: String(g.tacken) });
+      return Object.assign({ zusatz: {}, zusatzFrei: 0, faktoren: [], bockHand: [], dopplungen: 0 }, g, { editIndex, tacken: String(g.tacken) });
     }
     const rp = DK.replay(s), n = s.players.length;
     let active;
@@ -644,7 +649,7 @@
       const prev = s.games[s.games.length - 1];
       active = prev && n > 4 ? prev.active.slice() : s.players.map((_, i) => i).filter((i) => n === 4 || i !== rp.next.dealer).slice(0, 4);
     }
-    return { kind: "normal", soloWon: null, soloist: null, winners: [], active, tacken: "", zusatz: {}, zusatzFrei: 0, faktoren: [], bockHand: [], pflicht: false, editIndex: null };
+    return { kind: "normal", soloWon: null, soloist: null, winners: [], active, tacken: "", zusatz: {}, zusatzFrei: 0, faktoren: [], dopplungen: 0, bockHand: [], pflicht: false, editIndex: null };
   }
   function openSheet(editIndex) {
     const s = current();
@@ -696,6 +701,11 @@
     }
     h += `<section><label class="label" for="d-tacken">Tacken</label><div class="stepper"><button data-act="d-tstep" data-v="-1" aria-label="Ein Tacken weniger">−</button><input class="input" id="d-tacken" data-d="tacken" type="text" inputmode="numeric" value="${esc(d.tacken)}" placeholder="0" autocomplete="off"><button data-act="d-tstep" data-v="1" aria-label="Ein Tacken mehr">+</button></div>
       <div class="chips">${[1, 2, 3, 4, 5, 6, 8].map((v) => `<button class="chip" data-act="d-tset" data-v="${v}" aria-pressed="${String(d.tacken) === String(v)}">${v}</button>`).join("")}</div></section>`;
+    const stufen = DK.dopplungsStufen(S), dop = Math.min(d.dopplungen || 0, stufen.length);
+    h += `<section><span class="label">Verdoppelt?</span><div class="dopp"><button class="iconbtn" data-act="d-dopp" data-v="-1" aria-label="Eine Verdoppelung zurück" ${dop ? "" : "disabled"}>−</button>
+      <button class="btn ${dop ? "gold" : ""} dopp-x2" data-act="d-dopp" data-v="1" ${dop >= stufen.length ? "disabled" : ""}>×2<span class="small">${dop < stufen.length ? esc(stufen[dop]) : "Schluss"}</span></button>
+      <span class="dopp-state"><b class="num">×${Math.pow(2, dop)}</b><span class="small muted">${dop ? esc(stufen.slice(0, dop).join(" → ")) : "nicht verdoppelt"}</span></span></div>
+      <p class="small muted">Pflichtansage: ein einfaches Re oder Kontra zählt nicht. Jeder Druck verdoppelt: ${esc(stufen.join(", dann "))}.</p></section>`;
     const zs = S.zusatz.filter((z) => z.on);
     h += `<section><span class="label">Zusatztacken</span>`;
     if (zs.length) h += `<div class="chips">${zs.map((z) => { const c = d.zusatz[z.id] || 0; return `<button class="chip" data-act="d-zus" data-id="${esc(z.id)}" aria-pressed="${c > 0}">${esc(z.name)}${Number(z.tacken) !== 1 ? ` (${fmtN(Number(z.tacken))})` : ""}${c > 1 ? ` <span class="cnt">${c}</span>` : ""}</button>`; }).join("")}</div>
@@ -703,7 +713,7 @@
     h += `<div class="row" style="justify-content:space-between"><span>Weitere Zusatztacken</span><span class="mini"><button data-act="d-free" data-v="-1" aria-label="Weniger">−</button><span>${sgn(d.zusatzFrei)}</span><button data-act="d-free" data-v="1" aria-label="Mehr">+</button></span></div></section>`;
     const fs = S.faktoren.filter((f) => f.on);
     if (fs.length || level) {
-      h += `<section><span class="label">Faktoren</span><div class="chips">${fs.map((f) => `<button class="chip" data-act="d-fak" data-id="${esc(f.id)}" aria-pressed="${d.faktoren.includes(f.id)}">${esc(f.name)} ×${fmtN(Number(f.mult))}</button>`).join("")}
+      h += `<section><span class="label">${fs.length ? "Weitere Faktoren" : "Bock"}</span><div class="chips">${fs.map((f) => `<button class="chip" data-act="d-fak" data-id="${esc(f.id)}" aria-pressed="${d.faktoren.includes(f.id)}">${esc(f.name)} ×${fmtN(Number(f.mult))}</button>`).join("")}
         ${level ? `<span class="chip static" style="background:var(--gold);border-color:var(--gold);color:var(--gold-ink)">${DK.BOCK_NAMES[level]} ×${fmtN(Math.pow(S.bockMult, level))}</span>` : ""}</div></section>`;
     }
     if (S.bock) {
@@ -777,10 +787,10 @@
     const s = { id: DK.uid(), name: "Beispielabend", demo: true, created: Date.now(), updated: Date.now(), players: P, playerIds: ids, startDealer: 0, settings: JSON.parse(JSON.stringify(DATA.defaults)), games: [], bockExtra: [], closed: false };
     const plan = [
       { kind: "normal", w: [1, 2], tacken: 2, zusatz: { fuchs: 1 } },
-      { kind: "normal", w: [0, 3], tacken: 1, faktoren: ["re"] },
+      { kind: "normal", w: [0, 3], tacken: 1, dopplungen: 1 },
       { kind: "solo", so: 3, won: false, tacken: 3 },
       { kind: "normal", w: [1, 4], tacken: 2 },
-      { kind: "normal", w: [0, 2], tacken: 4, faktoren: ["re", "kontra"], zusatz: { karlchen: 1 } },
+      { kind: "normal", w: [0, 2], tacken: 4, dopplungen: 2, zusatz: { karlchen: 1 } },
       { kind: "normal", w: [2, 4], tacken: 1, bockHand: ["herzfehl"] },
       { kind: "solo", so: 0, won: true, tacken: 3 },
       { kind: "normal", w: [3, 4], tacken: 2, zusatz: { doppelkopf: 1 } },
@@ -790,7 +800,7 @@
       const sit = rp.next.sitting || [];
       const active = P.map((_, i) => i).filter((i) => !sit.includes(i));
       const pick = (want, k) => { const r = want.filter((x) => active.includes(x)); for (const a of active) if (r.length < k && !r.includes(a)) r.push(a); return r; };
-      const base = { active, tacken: o.tacken, zusatz: o.zusatz || {}, zusatzFrei: 0, faktoren: o.faktoren || [], bockHand: o.bockHand || [] };
+      const base = { active, tacken: o.tacken, zusatz: o.zusatz || {}, zusatzFrei: 0, faktoren: [], dopplungen: o.dopplungen || 0, bockHand: o.bockHand || [] };
       if (o.kind === "solo") s.games.push(Object.assign(base, { kind: "solo", soloist: pick([o.so], 1)[0], soloWon: o.won, pflicht: false }));
       else s.games.push(Object.assign(base, { kind: "normal", winners: pick(o.w, 2) }));
     }
@@ -871,6 +881,7 @@
       case "d-zus": { const id = el.dataset.id; d.zusatz[id] = Math.min(9, (d.zusatz[id] || 0) + 1); renderSheet(); break; }
       case "d-zus-reset": d.zusatz = {}; renderSheet(); break;
       case "d-free": d.zusatzFrei = Math.max(-20, Math.min(20, (d.zusatzFrei || 0) + +el.dataset.v)); renderSheet(); break;
+      case "d-dopp": { const max = DK.dopplungsStufen(DK.normalizeSettings(s.settings)).length; d.dopplungen = Math.max(0, Math.min(max, (d.dopplungen || 0) + +el.dataset.v)); renderSheet(); break; }
       case "d-fak": { const id = el.dataset.id; d.faktoren = d.faktoren.includes(id) ? d.faktoren.filter((x) => x !== id) : d.faktoren.concat(id); renderSheet(); break; }
       case "d-bock": { const id = el.dataset.id; d.bockHand = d.bockHand.includes(id) ? d.bockHand.filter((x) => x !== id) : d.bockHand.concat(id); renderSheet(); break; }
       case "save-game": saveGame(); break;

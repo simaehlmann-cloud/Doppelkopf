@@ -6,8 +6,10 @@ Spiele eintragen, Bock mitzählen, am Ende sauber abrechnen. Läuft im Browser, 
 
 - **Spiel eintragen in drei Schritten:** Gewinner antippen (beim Solo: „Solo“, dann gewonnen oder verloren, dann den Solisten), Tacken eintragen, fertig.
 - **Zusatztacken** als Zahl oder zum Antippen (Fuchs gefangen, Voller, Karlchen, Gegen die Alten …). Eigene Begriffe lassen sich anlegen.
-- **Faktoren** frei einstellbar, z. B. „Re angesagt ×2“, „Kontra angesagt ×2“. Alle angetippten Faktoren werden multipliziert.
-- **Bock und Doppelbock:** automatisch bei verlorenem Solo, bei Re und Kontra, bei 0 Tacken. Eigene Auslöser wie „Herz-Fehl geht durch“ zum Antippen. Überlagern oder hinten anhängen, höchste Stufe einstellbar.
+- **Verdoppeln mit Pflichtansage:** Ein einfaches Re oder Kontra zählt nicht. Ein ×2-Knopf verdoppelt bei jedem Druck: Gegenansage (Re auf Kontra oder umgekehrt) ×2, Sub ×4, In ×8. Sub und In lassen sich ausschalten.
+- **Eigene Faktoren** für weitere Hausregeln, werden multipliziert.
+- **Tackenwert** einstellbar, Standard 10 Cent.
+- **Bock und Doppelbock:** automatisch bei verlorenem Solo, bei einer Gegenansage, bei 0 Tacken. Eigene Auslöser wie „Herz-Fehl geht durch“ zum Antippen. Überlagern oder hinten anhängen, höchste Stufe einstellbar.
 - **Geber reihum** wird angezeigt. Bei 5 Spielern setzt der Geber aus, bei 6 Spielern Geber und Gegenüber, oder von Hand.
 - **Solo-Varianten:** Solist ×3 (Standard), Solo zählt doppelt, Aussetzer zahlt beim Solo mit.
 - **Schreibweise:** Gewinner plus / Verlierer minus oder nur Gewinner schreiben (Abrechnung gegen den Durchschnitt).
