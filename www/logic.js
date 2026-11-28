@@ -11,7 +11,7 @@
   /** Eingebaute Bock-Auslöser, die die App selbst erkennt. */
   const AUTO_TRIGGERS = {
     soloVerloren: "Solo verloren",
-    gegenansage: "Gegenansage (mindestens ×2)",
+    gegenansage: "Gegenansage",
     nullTacken: "Spiel mit 0 Tacken",
   };
 
@@ -53,7 +53,9 @@
       bockMult: 2,
       bockMax: 2,
       bockModus: "stapeln", // stapeln | anhaengen
-      bockAuto: { soloVerloren: true, gegenansage: true, nullTacken: true },
+      bockAuto: { soloVerloren: true, nullTacken: true },
+      bockGegenansage: "kontra", // kontra | immer | aus – Gegenansage löst Bock aus (bei "kontra" nur, wenn Kontra gewinnt)
+      bockProSpiel: "eine", // eine | jeder – höchstens eine Bockrunde pro Spiel oder eine je Auslöser
       bockEigene: [{ id: "herzfehl", name: "Herz-Fehl geht durch", on: true }],
       // Sonstiges
       wachHalten: true,
@@ -69,6 +71,10 @@
     // Version 2.0 hieß der Auslöser noch "reKontra"
     if (s && s.bockAuto && "reKontra" in s.bockAuto && !("gegenansage" in s.bockAuto)) out.bockAuto.gegenansage = !!s.bockAuto.reKontra;
     delete out.bockAuto.reKontra;
+    // Bis 2.10 war Gegenansage ein Schalter (Standard an, löste immer aus). Ab 2.11: Standard nur wenn Kontra gewinnt.
+    if (!["kontra", "immer", "aus"].includes(s && s.bockGegenansage)) out.bockGegenansage = out.bockAuto.gegenansage === false ? "aus" : "kontra";
+    delete out.bockAuto.gegenansage;
+    if (!["eine", "jeder"].includes(out.bockProSpiel)) out.bockProSpiel = "eine";
     for (const k of ["faktoren", "zusatz", "bockEigene"]) {
       if (!Array.isArray(out[k])) out[k] = d[k];
     }
@@ -217,7 +223,10 @@
     if (g.schwarz && S.schwarzBock) t.push("Schwarz");
     const a = S.bockAuto || {};
     if (a.soloVerloren && g.kind === "solo" && !g.soloWon) t.push(AUTO_TRIGGERS.soloVerloren);
-    if (a.gegenansage && dopplungen(g, S) > 0) t.push(AUTO_TRIGGERS.gegenansage);
+    if (dopplungen(g, S) > 0) {
+      if (S.bockGegenansage === "immer") t.push(AUTO_TRIGGERS.gegenansage);
+      else if (S.bockGegenansage === "kontra" && g.kind !== "solo" && g.partei === "kontra") t.push("Gegenansage, Kontra gewinnt");
+    }
     if (a.nullTacken && r.base === 0) t.push(AUTO_TRIGGERS.nullTacken);
     for (const id of g.bockHand || []) {
       const e = S.bockEigene.find((x) => x.id === id);
@@ -290,7 +299,8 @@
       r.inRound = (adv % n) + 1;
       r.triggers = S.bock ? bockTriggers(g, S, r) : [];
       capGame(r, S, n);
-      if (S.bock) for (let k = 0; k < r.triggers.length; k++) addBockRound(queue, n, S);
+      r.bockRounds = S.bock ? (S.bockProSpiel === "jeder" ? r.triggers.length : Math.min(1, r.triggers.length)) : 0;
+      for (let k = 0; k < r.bockRounds; k++) addBockRound(queue, n, S);
       const advance = !(g.pflicht && S.pflichtGeberBleibt);
       r.advance = advance;
       if (advance) {

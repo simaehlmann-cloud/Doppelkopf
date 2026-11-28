@@ -9,7 +9,7 @@ Spiele eintragen, Bock mitzählen, am Ende sauber abrechnen. Läuft im Browser, 
 - **Verdoppeln mit Pflichtansage:** Ein einfaches Re oder Kontra zählt nicht. Ein ×2-Knopf verdoppelt bei jedem Druck: Gegenansage (Re auf Kontra oder umgekehrt) ×2, Sub ×4, In ×8. Sub und In lassen sich ausschalten.
 - **Eigene Faktoren** für weitere Hausregeln, werden multipliziert.
 - **Tackenwert** einstellbar, Standard 10 Cent.
-- **Bock und Doppelbock:** automatisch bei verlorenem Solo, bei einer Gegenansage, bei 0 Tacken. Eigene Auslöser wie „Herz-Fehl geht durch“ zum Antippen. Überlagern oder hinten anhängen, höchste Stufe einstellbar.
+- **Bock und Doppelbock:** automatisch bei verlorenem Solo, bei 0 Tacken und bei Gegenansage, wenn Kontra gewinnt (einstellbar: immer, nie). Mehrere Auslöser in einem Spiel ergeben standardmäßig nur eine Bockrunde. Eigene Auslöser wie „Herz-Fehl geht durch“ zum Antippen. Überlagern oder hinten anhängen, höchste Stufe einstellbar.
 - **Geber reihum** wird angezeigt. Bei 5 Spielern setzt der Geber aus, bei 6 Spielern Geber und Gegenüber, oder von Hand.
 - **Solo-Varianten:** Solist ×3 (Standard), Solo zählt doppelt, Aussetzer zahlt beim Solo mit.
 - **Schreibweise:** Gewinner plus / Verlierer minus oder nur Gewinner schreiben (Abrechnung gegen den Durchschnitt).
