@@ -2,7 +2,7 @@
 (function () {
   "use strict";
   const DK = window.DK;
-  const APP_VERSION = "2.9.0";
+  const APP_VERSION = "2.9.1";
   const LS_KEY = "kreuzdame.v2";
   const BK_KEY = "kreuzdame.sicherungen";
   const TRASH_DAYS = 30;
@@ -681,7 +681,12 @@
           return `<td class="v run"><b class="${cls(c)}">${sgn(c)}</b><small class="${v === undefined ? "muted" : cls(v)}">${v === undefined ? "setzt aus" : sgn(v)}</small></td>`;
         }).join("") + `</tr>`;
     });
-    h += `<tr><td></td><td><b>${lauf ? "Stand" : "Summe"}</b></td>${sh.totals.map((v) => `<td class="sum ${cls(v)}">${sgn(v)}</td>`).join("")}</tr></tbody></table></div></section>`;
+    h += `<tr><td></td><td><b>${lauf ? "Stand" : "Summe"}</b></td>${sh.totals.map((v) => `<td class="sum ${cls(v)}">${sgn(v)}</td>`).join("")}</tr>`;
+    if (rp.S.tackenCent) {
+      const ges = DK.money(rp), cap = DK.capped(rp);
+      h += `<tr class="gesamt"><td></td><td><b>Gesamt €</b>${sh.hide ? `<div class="gtype">inkl. Übertrag</div>` : ""}</td>${ges.map((v, i) => `<td class="sum ${cls(v)}">${v > 0 ? "+" : ""}${euro(v).replace(" €", "")}${cap.includes(i) ? `<small class="muted">Limit</small>` : ""}</td>`).join("")}</tr>`;
+    }
+    h += `</tbody></table></div></section>`;
     return h;
   }
 
