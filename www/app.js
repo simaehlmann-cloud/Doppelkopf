@@ -2,9 +2,10 @@
 (function () {
   "use strict";
   const DK = window.DK;
-  const APP_VERSION = "2.2.0";
+  const APP_VERSION = "2.3.0";
   const LS_KEY = "kreuzdame.v2";
   const BK_KEY = "kreuzdame.sicherungen";
+  const TRASH_DAYS = 30;
   const MON = ["Jan", "Feb", "Mär", "Apr", "Mai", "Jun", "Jul", "Aug", "Sep", "Okt", "Nov", "Dez"];
 
   /* ---------- Gerät (Capacitor in der App, sonst Browser) ---------- */
@@ -15,13 +16,17 @@
   /* ---------- Daten ---------- */
   let DATA = emptyData();
   function emptyData() {
-    return { version: 2, players: [], defaults: DK.defaultSettings(), sessions: {} };
+    return { version: 2, players: [], defaults: DK.defaultSettings(), sessions: {}, trash: [], lastExport: 0 };
   }
   function normalize(d) {
     const out = Object.assign(emptyData(), d || {});
     out.players = Array.isArray(out.players) ? out.players.filter((p) => p && p.id && p.name) : [];
     out.defaults = DK.normalizeSettings(out.defaults);
     out.sessions = out.sessions && typeof out.sessions === "object" ? out.sessions : {};
+    // Papierkorb: Einträge älter als 30 Tage verschwinden endgültig
+    const limit = Date.now() - TRASH_DAYS * 86400000;
+    out.trash = Array.isArray(out.trash) ? out.trash.filter((t) => t && t.ts > limit && (t.type === "game" || t.type === "session")) : [];
+    out.lastExport = Number(out.lastExport) || 0;
     for (const s of Object.values(out.sessions)) {
       s.settings = DK.normalizeSettings(s.settings);
       s.games = Array.isArray(s.games) ? s.games : [];
@@ -265,11 +270,13 @@
       if (isNative && fs && sh) {
         const w = await fs.writeFile({ path: name, data: json, directory: "CACHE", encoding: "utf8" });
         await sh.share({ title: "Kreuzdame-Sicherung", files: [w.uri], dialogTitle: "Sicherung speichern" });
+        markExported();
         return;
       }
       const blob = new Blob([json], { type: "application/json" });
       if (navigator.canShare && navigator.canShare({ files: [new File([blob], name)] })) {
         await navigator.share({ files: [new File([blob], name, { type: "application/json" })], title: "Kreuzdame-Sicherung" });
+        markExported();
         return;
       }
       const a = document.createElement("a");
@@ -279,10 +286,65 @@
       a.click();
       setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
       toast("Sicherung wird heruntergeladen");
+      markExported();
     } catch (e) {
-      if (e && e.name === "AbortError") return;
+      if (e && (e.name === "AbortError" || /cancel/i.test(String(e.message)))) return;
       copyText(json);
+      toast("Teilen ging nicht. Die Sicherung ist in der Zwischenablage: in eine Notiz oder Nachricht einfügen.");
     }
+  }
+  function markExported() {
+    DATA.lastExport = Date.now();
+    save();
+    render();
+  }
+  /** Gibt es Änderungen, die noch in keiner Sicherungsdatei stecken? */
+  function backupState() {
+    const real = Object.values(DATA.sessions).filter((s) => !s.demo && s.games.length);
+    if (!real.length) return null;
+    const lastChange = Math.max(...real.map((s) => s.updated || s.created));
+    const days = DATA.lastExport ? Math.floor((Date.now() - DATA.lastExport) / 86400000) : null;
+    const unsaved = lastChange > DATA.lastExport;
+    // Noch nie gesichert: erst mahnen, wenn ein Abend beendet ist oder die Daten älter als einen Tag sind.
+    const oldest = Math.min(...real.map((s) => s.created));
+    const due = DATA.lastExport ? days >= 7 : real.some((s) => s.closed) || Date.now() - oldest > 86400000;
+    return { never: !DATA.lastExport, days, unsaved, warn: unsaved && due };
+  }
+  function agoText(days) {
+    return days === 0 ? "heute" : days === 1 ? "gestern" : `vor ${days} Tagen`;
+  }
+  /* ---------- Papierkorb ---------- */
+  function toTrash(entry) {
+    entry.id = DK.uid();
+    entry.ts = Date.now();
+    DATA.trash.unshift(entry);
+    return entry.id;
+  }
+  function takeFromTrash(id) {
+    const i = DATA.trash.findIndex((t) => t.id === id);
+    return i < 0 ? null : DATA.trash.splice(i, 1)[0];
+  }
+  function restoreEntry(t) {
+    if (t.type === "session") {
+      DATA.sessions[t.session.id] = t.session;
+      return true;
+    }
+    const s = DATA.sessions[t.sessionId];
+    if (!s) return false;
+    const idx = Math.min(t.index, s.games.length);
+    s.games.splice(idx, 0, t.game);
+    s.bockExtra = s.bockExtra.map((e) => (e.afterGame >= idx ? { afterGame: e.afterGame + 1 } : e));
+    s.updated = Date.now();
+    return true;
+  }
+  function restoreFromTrash(id) {
+    const t = DATA.trash.find((x) => x.id === id);
+    if (!t) return;
+    if (!restoreEntry(t)) { toast("Der Abend dazu ist auch gelöscht. Hol zuerst den Abend zurück."); return; }
+    takeFromTrash(id);
+    save();
+    render();
+    toast(t.type === "session" ? "Abend wiederhergestellt" : `Spiel wiederhergestellt in „${DATA.sessions[t.sessionId].name}“`);
   }
   function importJSON(text) {
     let v;
@@ -344,6 +406,8 @@
       <div class="ctas">${open ? `<a class="btn gold" href="#abend-${esc(open.id)}">Weiterspielen: ${esc(open.name)}</a><a class="btn ghost-light" href="#neu">Neuer Abend</a>` : `<a class="btn gold" href="#neu">Neuen Spielabend starten</a>`}</div></div>
       <div class="fan">${cardSVG("D", "club")}${cardSVG("10", "heart", true)}${cardSVG("A", "diamond", true)}</div>
     </div></section><main class="wrap">`;
+    const bs = backupState();
+    if (bs && bs.warn) h += `<div class="banner"><span><b>${bs.never ? "Noch keine Sicherung gespeichert." : `Letzte Sicherung ${agoText(bs.days)}.`}</b> Speichere eine Sicherungsdatei, damit eure Spielstände auch bei Handyverlust erhalten bleiben.</span><button class="btn small" data-act="export">Jetzt sichern</button></div>`;
     h += `<section><div class="sec-head"><h2>Spielabende</h2>${ss.length ? `<a class="linkbtn" href="#neu">Neuer Abend</a>` : ""}</div>`;
     if (!ss.length) {
       h += `<div class="empty"><h3>Noch kein Abend eingetragen</h3><p class="muted">Leg einen Abend an, wählt eure Regeln, und los geht’s. Oder schau dir zuerst einen Beispielabend an.</p><div class="row"><a class="btn primary" href="#neu">Ersten Abend anlegen</a><button class="btn" data-act="demo">Beispielabend ansehen</button></div></div>`;
@@ -566,6 +630,9 @@
       h += `<section><h3>Wer zahlt wem?</h3>${tr.length ? `<div class="transfers">${tr.map(([a, b, x]) => `<div class="tr"><b>${esc(nm[a])}</b><span class="muted">zahlt an</span><b>${esc(nm[b])}</b><span class="amt">${euro(x)}</span></div>`).join("")}</div>` : `<p class="muted">Alle stehen auf null. Niemand muss zahlen.</p>`}
         <p class="small muted">${fmtN(S.tackenCent)} Cent pro Tacken.</p></section>`;
     }
+    if (s.closed && !s.demo && (DATA.lastExport || 0) < (s.updated || 0)) {
+      h += `<div class="banner"><span><b>Abend beendet.</b> Jetzt eine Sicherung speichern? Ein Tipp, dann z. B. per WhatsApp an dich selbst schicken.</span><button class="btn small" data-act="export">Sicherung speichern</button></div>`;
+    }
     h += `<section><div class="row"><button class="btn primary" data-act="share">Ergebnis teilen</button><button class="btn" data-act="copy">Kopieren</button></div></section>`;
     return h;
   }
@@ -656,9 +723,13 @@
       <section class="sgroup"><header><h3>Spieler</h3><p class="small muted">Umbenennen ändert den Namen in allen Abenden und in der Statistik.</p></header>
         <div class="srule wide"><div class="listed">${DATA.players.length ? DATA.players.map((p) => `<div class="lrow noval" style="grid-template-columns:1fr auto"><input class="input" aria-label="Name von ${esc(p.name)}" data-player="${esc(p.id)}" value="${esc(p.name)}" maxlength="24"><button class="iconbtn" data-act="player-del" data-id="${esc(p.id)}" aria-label="${esc(p.name)} löschen" ${playerInUse(p.id) ? "disabled title=\"Spielt in einem Abend mit\"" : ""}>✕</button></div>`).join("") : `<p class="small muted">Noch keine Spieler. Sie kommen beim ersten Abend dazu.</p>`}</div></div>
       </section>
-      <section class="sgroup"><header><h3>Sicherung</h3><p class="small muted">Die Daten liegen nur auf diesem Gerät. Die App legt automatisch Sicherungen an. Für einen Handywechsel speicherst du eine Sicherungsdatei, z. B. in Google Drive, iCloud oder per WhatsApp an dich selbst.</p></header>
+      <section class="sgroup"><header><h3>Sicherung</h3><p class="small muted">Die Daten liegen nur auf diesem Gerät. Die App legt automatisch Sicherungen an, aber die liegen am selben Ort. Gegen Handyverlust oder gelöschte Browserdaten hilft nur eine Sicherungsdatei, z. B. in Google Drive, iCloud oder per WhatsApp an dich selbst.</p>
+        <p class="small"><b>Letzte Sicherungsdatei:</b> ${DATA.lastExport ? agoText(Math.floor((Date.now() - DATA.lastExport) / 86400000)) + " (" + fmtDate(DATA.lastExport) + ")" : "noch nie"}${persistInfo ? ` · <b>Dauerhafter Speicher:</b> ${persistInfo}` : ""}</p></header>
         <div class="srule wide"><div class="row"><button class="btn small primary" data-act="export">Sicherungsdatei speichern</button><label class="btn small" for="imp-file">Sicherungsdatei laden</label><input type="file" id="imp-file" accept="application/json,.json" hidden></div></div>
         <div class="srule wide"><details><summary>Automatische Sicherungen (${bks.length})</summary><div class="listed" style="margin-top:8px">${bks.length ? bks.map((b, i) => `<div class="row" style="justify-content:space-between"><span class="small">${new Date(b.ts).toLocaleString("de-DE", { dateStyle: "short", timeStyle: "short" })} · ${b.games} Spiele</span><button class="btn small" data-act="restore" data-i="${i}">Wiederherstellen</button></div>`).join("") : `<p class="small muted">Noch keine.</p>`}</div></details></div>
+      </section>
+      <section class="sgroup"><header><h3>Papierkorb</h3><p class="small muted">Gelöschte Spiele und Abende bleiben ${TRASH_DAYS} Tage hier und lassen sich zurückholen.</p></header>
+        <div class="srule wide"><div class="listed">${DATA.trash.length ? DATA.trash.map((t) => `<div class="row" style="justify-content:space-between;flex-wrap:nowrap"><span class="small" style="min-width:0">${t.type === "session" ? `Abend „${esc(t.session.name)}“ (${t.session.games.length} Spiele)` : `Spiel ${t.index + 1} aus „${esc(t.sessionName || "")}“`}<br><span class="muted">gelöscht ${agoText(Math.floor((Date.now() - t.ts) / 86400000))}</span></span><button class="btn small" data-act="trash-restore" data-id="${esc(t.id)}">Zurückholen</button></div>`).join("") : `<p class="small muted">Leer.</p>`}</div></div>
       </section>
       <p class="small muted">Kreuzdame ${APP_VERSION}${isNative ? " · App" : " · Browser"}</p></main>`;
   }
@@ -820,13 +891,13 @@
   }
   function deleteGame(s, idx) {
     const removed = s.games.splice(idx, 1)[0];
-    const oldExtra = JSON.parse(JSON.stringify(s.bockExtra));
     s.bockExtra = s.bockExtra.map((e) => (e.afterGame >= idx ? { afterGame: e.afterGame - 1 } : e));
     s.updated = Date.now();
-    save();
+    const tid = toTrash({ type: "game", sessionId: s.id, sessionName: s.name, index: idx, game: removed });
+    save({ snapshot: true });
     closeSheet();
     render();
-    toast(`Spiel ${idx + 1} gelöscht`, { label: "Rückgängig", run: () => { s.games.splice(idx, 0, removed); s.bockExtra = oldExtra; save(); render(); toast("Wiederhergestellt"); } });
+    toast(`Spiel ${idx + 1} gelöscht (liegt 30 Tage im Papierkorb)`, { label: "Rückgängig", run: () => restoreFromTrash(tid) });
   }
 
   /* ---------- Beispielabend ---------- */
@@ -893,12 +964,12 @@
       case "reopen": s.closed = false; save(); render(); break;
       case "del-session":
         if (armed === "del-session") {
-          const copy = s;
           delete DATA.sessions[s.id];
+          const tid = toTrash({ type: "session", session: s });
           save({ snapshot: true });
           armed = null;
           go("start");
-          toast("Abend gelöscht", { label: "Rückgängig", run: () => { DATA.sessions[copy.id] = copy; save(); render(); } });
+          toast("Abend gelöscht (liegt 30 Tage im Papierkorb)", { label: "Rückgängig", run: () => restoreFromTrash(tid) });
         } else { armed = "del-session"; render(); }
         break;
       case "bock-add": s.bockExtra.push({ afterGame: s.games.length - 1 }); save(); render(); toast("Bockrunde hinzugefügt"); break;
@@ -922,6 +993,7 @@
       case "list-del": { const S = scopeSettings(el.dataset.scope); S[el.dataset.list].splice(+el.dataset.i, 1); touchScope(el.dataset.scope); render(); break; }
       case "player-del": DATA.players = DATA.players.filter((p) => p.id !== el.dataset.id); save(); render(); break;
       case "export": exportFile(); break;
+      case "trash-restore": restoreFromTrash(el.dataset.id); break;
       case "restore": { const b = backups()[+el.dataset.i]; if (b) importJSON(b.data); break; }
       // Eingabe-Blatt
       case "d-kind": d.kind = el.dataset.v; renderSheet(); break;
@@ -1036,6 +1108,21 @@
     });
   }
 
+  /* ---------- Dauerhafter Speicher ---------- */
+  let persistInfo = "";
+  async function requestPersist() {
+    if (isNative) return; // In der App gehört der Speicher der App, das System räumt ihn nicht auf.
+    try {
+      if (!navigator.storage || !navigator.storage.persist) return;
+      let ok = await navigator.storage.persisted();
+      if (!ok) ok = await navigator.storage.persist();
+      persistInfo = ok ? "aktiv" : "vom Browser nicht zugesagt. Zum Startbildschirm hinzufügen hilft.";
+      if (route === "einstellungen") render();
+    } catch (e) {
+      /* nicht unterstützt */
+    }
+  }
+
   /* ---------- Offline (nur Browser) ---------- */
   if (!isNative && "serviceWorker" in navigator && location.protocol === "https:") {
     window.addEventListener("load", () => navigator.serviceWorker.register("sw.js").catch(() => {}));
@@ -1044,4 +1131,5 @@
   load();
   parseHash();
   render();
+  requestPersist();
 })();

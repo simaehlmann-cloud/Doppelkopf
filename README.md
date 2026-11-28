@@ -15,6 +15,7 @@ Spiele eintragen, Bock mitzählen, am Ende sauber abrechnen. Läuft im Browser, 
 - **Schreibweise:** Gewinner plus / Verlierer minus oder nur Gewinner schreiben (Abrechnung gegen den Durchschnitt).
 - **Abrechnung in Euro** mit „Wer zahlt wem?“ und Teilen per WhatsApp.
 - **Startwerte von vorherigen Abenden** (in Tacken oder Euro), beim Anlegen oder später. Sie zählen im Gesamtstand und in der Abrechnung mit.
+- **Schutz vor Datenverlust:** Gelöschte Spiele und Abende liegen 30 Tage im Papierkorb (Einstellungen). Die App bittet den Browser um dauerhaften Speicher und erinnert an eine Sicherungsdatei, wenn die letzte älter als 7 Tage ist oder ein Abend beendet wurde.
 - **Korrekturen:** jedes Spiel ändern oder löschen, mit „Rückgängig“. Alles wird sofort neu gerechnet.
 - **Pflichtsolo**, geplante Rundenzahl mit Ansage der letzten Runde, ewige Tabelle und Statistik.
 - Bildschirm bleibt an, solange ein Abend läuft. Funktioniert offline. Automatische Sicherungen und Sicherungsdatei.
