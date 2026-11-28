@@ -14,6 +14,7 @@ Spiele eintragen, Bock mitzählen, am Ende sauber abrechnen. Läuft im Browser, 
 - **Solo-Varianten:** Solist ×3 (Standard), Solo zählt doppelt, Aussetzer zahlt beim Solo mit.
 - **Schreibweise:** Gewinner plus / Verlierer minus oder nur Gewinner schreiben (Abrechnung gegen den Durchschnitt).
 - **Abrechnung in Euro** mit „Wer zahlt wem?“ und Teilen per WhatsApp.
+- **Startwerte von vorherigen Abenden** (in Tacken oder Euro), beim Anlegen oder später. Sie zählen im Gesamtstand und in der Abrechnung mit.
 - **Korrekturen:** jedes Spiel ändern oder löschen, mit „Rückgängig“. Alles wird sofort neu gerechnet.
 - **Pflichtsolo**, geplante Rundenzahl mit Ansage der letzten Runde, ewige Tabelle und Statistik.
 - Bildschirm bleibt an, solange ein Abend läuft. Funktioniert offline. Automatische Sicherungen und Sicherungsdatei.
