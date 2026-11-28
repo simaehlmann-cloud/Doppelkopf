@@ -255,3 +255,33 @@ test("Streichen ohne offene Bockrunde ändert nichts", () => {
   s.bockExtra = [{ afterGame: 0, minus: true }];
   assert.deepEqual(DK.replay(s).results.map((r) => r.level), [0, 0]);
 });
+
+test("Direkt eintragen in Tacken: Werte gelten genau so, ohne Bock", () => {
+  const d = { kind: "direkt", active: [0, 1, 2, 3], direkt: { 0: 5, 1: -1, 2: -2, 3: -2 }, unit: "tacken" };
+  const s = session([solo({ soloWon: false }), d]);
+  const rp = DK.replay(s);
+  assert.equal(rp.results[1].level, 1); // Bockrunde läuft, zählt aber nicht
+  assert.deepEqual(rp.results[1].scores, { 0: 5, 1: -1, 2: -2, 3: -2 });
+  assert.deepEqual(rp.results[1].triggers, []);
+});
+
+test("Direkt eintragen in Euro wird mit dem Tackenwert umgerechnet", () => {
+  const d = { kind: "direkt", active: [0, 1, 2, 3], direkt: { 0: 0.4, 1: -0.4 }, unit: "euro" };
+  const rp = DK.replay(session([d]));
+  assert.deepEqual(rp.totals, [4, -4, 0, 0]);
+  assert.deepEqual(DK.money(rp), [40, -40, 0, 0]);
+  assert.deepEqual(DK.validateGame({ kind: "direkt", active: [0, 1, 2, 3], direkt: {} }, 4), ["Trage mindestens einen Betrag ein."]);
+});
+
+test("Höchstbetrag: niemand zahlt mehr, Gewinner bekommen anteilig weniger", () => {
+  const S = DK.normalizeSettings({ limitEuro: 5 });
+  const out = DK.capBalances([900, 300, -730, -470], S);
+  assert.deepEqual(out.slice(2), [-500, -470]);
+  assert.equal(out.reduce((a, b) => a + b, 0), 0);
+  assert.equal(out[0], 900 - Math.round((230 * 900) / 1200));
+  const s = session([normal({ tacken: 80 })], undefined, { limitEuro: 5 });
+  const rp = DK.replay(s);
+  assert.deepEqual(DK.money(rp), [500, 500, -500, -500]);
+  assert.deepEqual(DK.capped(rp), [2, 3]);
+  assert.deepEqual(DK.capBalances([900, -900], DK.normalizeSettings({})), [900, -900]);
+});
