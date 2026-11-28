@@ -9,6 +9,11 @@ Spiele eintragen, Bock mitzählen, am Ende sauber abrechnen. Läuft im Browser, 
 - **Eigene Skat-Regeln** (getrennt von Doppelkopf): Skatliste mit oder ohne Seeger-Fabian (Werte einstellbar) oder „Alleinspieler kassiert von jedem“, Abrechnung per Differenz oder gegen den Durchschnitt, verloren doppelt oder einfach, Hand verloren einfach, Grand 24 oder 20, Kontra und Re, Ramsch, Bockrunden mit eigenen Auslösern, Cent pro Punkt, Höchstbetrag pro Abend.
 - **Hilfe:** Anleitung, Doppelkopf- und Skat-Regeln mit Spielwert-Tabelle. **Datenschutz** und **Impressum** in der App und als eigene Seiten (`www/datenschutz.html`, `www/impressum.html`).
 
+## Neu in 3.2.1
+
+- **Profilbild groß:** Tippen auf das Foto im Spielerprofil zeigt es bildschirmfüllend. Neue Fotos werden mit 320 × 320 Pixeln gespeichert (vorher 160).
+- **Hilfe:** Doppelkopf wird ohne Neunen mit 40 Karten beschrieben, mit Neunen und weitere Hausregeln stehen unter „Andere Varianten“.
+
 ## Neu in 3.2.0
 
 - **Tacken zählen lassen** (Doppelkopf, freiwillig): keine 90/60/30 und Absagen antippen, die App setzt die Tacken.
