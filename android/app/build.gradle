@@ -1,14 +1,30 @@
 apply plugin: 'com.android.application'
 
+// Version aus package.json: 2.13.0 -> versionCode 21300, damit jede neue APK als Update erkannt wird
+def appVersion = new groovy.json.JsonSlurper().parse(rootProject.file('../package.json')).version
+def (vMajor, vMinor, vPatch) = appVersion.tokenize('.').collect { it.toInteger() }
+
 android {
     namespace = "de.simaehlmann.kreuzdame"
+    signingConfigs {
+        // Fester Test-Schlüssel (kein Geheimnis): alle Test-APKs haben dieselbe Signatur,
+        // dadurch lassen sich Updates über die installierte App spielen, ohne Daten zu verlieren.
+        // Für den Play Store kommt ein eigener, geheimer Upload-Schlüssel dazu.
+        test {
+            storeFile file('kreuzdame-test.p12')
+            storeType 'pkcs12'
+            storePassword 'kreuzdame-test'
+            keyAlias 'kreuzdame-test'
+            keyPassword 'kreuzdame-test'
+        }
+    }
     compileSdk = rootProject.ext.compileSdkVersion
     defaultConfig {
         applicationId "de.simaehlmann.kreuzdame"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 1
-        versionName "1.0"
+        versionCode vMajor * 10000 + vMinor * 100 + vPatch
+        versionName appVersion
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.
@@ -17,6 +33,9 @@ android {
         }
     }
     buildTypes {
+        debug {
+            signingConfig signingConfigs.test
+        }
         release {
             minifyEnabled false
             proguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard-rules.pro'
