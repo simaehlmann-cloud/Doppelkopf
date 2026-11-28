@@ -200,6 +200,8 @@ textarea.input{min-height:110px;font-family:var(--f-num);font-size:16px}
 .pad td:first-child,.pad th:first-child,.pad td:nth-child(2),.pad th:nth-child(2){text-align:left}
 .pad td.v{font-family:var(--f-num)}
 .pad td.sum{font-family:var(--f-num);font-weight:700;background:var(--soft)}
+.pad tr.gesamt td{border-top:2px solid var(--line);white-space:nowrap}
+.pad tr.gesamt td.sum small{display:block;font-size:11px;font-weight:600}
 .pad tr.roundend td{border-bottom:2px solid var(--muted)}
 .pad tr[data-act]{cursor:pointer}
 .pad tr[data-act]:hover td{background:var(--soft)}
