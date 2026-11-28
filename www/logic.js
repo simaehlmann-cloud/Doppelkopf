@@ -37,7 +37,9 @@
       // Pflichtansage: einfaches Re/Kontra zählt nicht. Gegenansage ×2, dann Sub ×2, dann In ×2.
       subErlaubt: true,
       inErlaubt: true,
-      kontraAlten: true, // Kontra gewinnt → "Gegen die Alten" wird beim Eintragen automatisch angetippt
+      kontraAlten: true,
+      schwarzWertung: "x2", // x2 | plus1 | nichts – was "Schwarz" (Verlierer ohne Stich) bewirkt
+      schwarzBock: false, // Schwarz löst eine Bockrunde aus // Kontra gewinnt → "Gegen die Alten" wird beim Eintragen automatisch angetippt
       faktoren: [], // eigene Faktoren, z. B. { id, name: "Schweinchen", mult: 2, on: true }
       zusatz: [
         { id: "fuchs", name: "Fuchs gefangen", tacken: 1, on: true },
@@ -73,6 +75,7 @@
     out.faktoren = out.faktoren.filter((f) => !(f && (f.id === "re" || f.id === "kontra")));
     out.tackenCent = num(out.tackenCent, 0, 1000, d.tackenCent);
     out.limitEuro = num(out.limitEuro, 0, 100000, 0);
+    if (!["x2", "plus1", "nichts"].includes(out.schwarzWertung)) out.schwarzWertung = "x2";
     out.bockMult = num(out.bockMult, 1, 10, 2);
     out.bockMax = Math.round(num(out.bockMax, 1, 4, 2));
     out.geplanteRunden = Math.round(num(out.geplanteRunden, 0, 99, 0));
@@ -119,6 +122,7 @@
       const c = Math.round(Number(ex[z.id]) || 0);
       if (c) b += c * (Number(z.tacken) || 0);
     }
+    if (g.schwarz && S.schwarzWertung === "plus1") b += 1;
     return b;
   }
 
@@ -149,6 +153,10 @@
     const base = baseTacken(g, S);
     const parts = [];
     let mult = 1;
+    if (g.schwarz && S.schwarzWertung === "x2") {
+      mult *= 2;
+      parts.push({ label: "Schwarz", mult: 2 });
+    }
     const dop = dopplungen(g, S);
     if (dop > 0) {
       const m = Math.pow(2, dop);
@@ -203,7 +211,8 @@
   /** Welche Bock-Auslöser hat dieses Spiel? Liefert Namen. */
   function bockTriggers(g, S, r) {
     const t = [];
-    if (g.kind === "direkt") return t;
+    if (g.kind === "direkt") return g.bock ? ["Direkt eingetragen, von Hand"] : t;
+    if (g.schwarz && S.schwarzBock) t.push("Schwarz");
     const a = S.bockAuto || {};
     if (a.soloVerloren && g.kind === "solo" && !g.soloWon) t.push(AUTO_TRIGGERS.soloVerloren);
     if (a.gegenansage && dopplungen(g, S) > 0) t.push(AUTO_TRIGGERS.gegenansage);

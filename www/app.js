@@ -2,7 +2,7 @@
 (function () {
   "use strict";
   const DK = window.DK;
-  const APP_VERSION = "2.7.0";
+  const APP_VERSION = "2.8.0";
   const LS_KEY = "kreuzdame.v2";
   const BK_KEY = "kreuzdame.sicherungen";
   const TRASH_DAYS = 30;
@@ -656,7 +656,7 @@
     }
     rp.results.forEach((r, i) => {
       const g = s.games[i];
-      h += `<tr data-act="edit-game" data-i="${i}" class="${r.roundEnd ? "roundend" : ""} ${r.level ? "bl" + Math.min(r.level, 3) : ""}"><td class="num muted">${i + 1}</td><td><div>${g.kind === "direkt" ? "Direkt" : `${g.kind === "solo" ? "Solo" : "Normal"} <span class="num">${fmtN(r.base)}</span>`}${r.mult !== 1 ? ` <span class="mult">×${fmtN(r.mult)}</span>` : ""}</div><div class="gtype">${[g.partei ? (g.partei === "re" ? "Re" : "Kontra") : "", r.triggers.length ? "löst Bock aus" : g.kind === "solo" ? (g.soloWon ? "gewonnen" : "verloren") : ""].filter(Boolean).join(" · ")}</div></td>` +
+      h += `<tr data-act="edit-game" data-i="${i}" class="${r.roundEnd ? "roundend" : ""} ${r.level ? "bl" + Math.min(r.level, 3) : ""}"><td class="num muted">${i + 1}</td><td><div>${g.kind === "direkt" ? "Direkt" : `${g.kind === "solo" ? "Solo" : "Normal"} <span class="num">${fmtN(r.base)}</span>`}${r.mult !== 1 ? ` <span class="mult">×${fmtN(r.mult)}</span>` : ""}</div><div class="gtype">${[g.partei ? (g.partei === "re" ? "Re" : "Kontra") : "", g.schwarz ? "schwarz" : "", r.triggers.length ? "löst Bock aus" : g.kind === "solo" ? (g.soloWon ? "gewonnen" : "verloren") : ""].filter(Boolean).join(" · ")}</div></td>` +
         nm.map((_, pi) => {
           const v = r.scores[pi];
           if (!lauf) return v === undefined ? `<td class="v tie">·</td>` : `<td class="v ${cls(v)}">${sgn(v)}</td>`;
@@ -758,6 +758,7 @@
     soloModus: [["standard", "Solist ×3, jeder Gegner ×1"], ["doppelt", "Solo zählt doppelt (Spielwert ×2, dann ×3)"]],
     schreibweise: [["nullsumme", "Gewinner plus, Verlierer minus"], ["nurGewinner", "Nur Gewinner schreiben, Abrechnung gegen den Durchschnitt"]],
     bockModus: [["stapeln", "Überlagern: Bock auf Bock wird Doppelbock"], ["anhaengen", "Hinten anhängen: es bleibt beim einfachen Bock"]],
+    schwarzWertung: [["x2", "Spielwert ×2"], ["plus1", "+1 Tacken"], ["nichts", "Nichts extra"]],
     bockMax: [["1", "Bock"], ["2", "Doppelbock"], ["3", "Dreifachbock"], ["4", "Vierfachbock"]],
   };
   function sw(scope, key, val, label, hint) {
@@ -797,6 +798,8 @@
     <section class="sgroup"><header><h3>Ansagen und Verdoppeln</h3><p class="small muted">Ihr spielt mit Pflichtansage: Ein einfaches Re oder Kontra zählt nicht. Re auf Kontra (oder Kontra auf Re) verdoppelt, danach kann noch Sub und zuletzt In kommen. Beispiel: 3 Tacken mit Sub ergibt 12.</p></header>
       ${sw(scope, "subErlaubt", S.subErlaubt, "„Sub“ erlaubt (nochmal ×2)")}
       ${sw(scope, "inErlaubt", S.inErlaubt, "„In“ erlaubt (nochmal ×2, danach ist Schluss)")}
+      ${sel(scope, "schwarzWertung", S.schwarzWertung, "Schwarz (Verlierer ohne Stich) zählt", "Beim Eintragen gibt es dafür den Knopf „Schwarz“.")}
+      ${sw(scope, "schwarzBock", S.schwarzBock, "Schwarz löst eine Bockrunde aus")}
       ${sw(scope, "kontraAlten", S.kontraAlten, "Kontra gewinnt: „Gegen die Alten“ mitzählen", "Beim Eintragen wird es automatisch angetippt, wenn du „Kontra“ wählst. Abwählen geht jederzeit.")}
     </section>
     <section class="sgroup"><header><h3>Eigene Faktoren</h3><p class="small muted">Für weitere Hausregeln, die den Spielwert vervielfachen. Werden beim Eintragen angetippt.</p></header>
@@ -880,7 +883,7 @@
       const g = JSON.parse(JSON.stringify(s.games[editIndex]));
       const dvals = {};
       if (g.kind === "direkt") for (const [p, v] of Object.entries(g.direkt || {})) dvals[p] = String(v).replace(".", ",");
-      return Object.assign({ zusatz: {}, zusatzFrei: 0, faktoren: [], bockHand: [], dopplungen: 0, winners: [], soloWon: null, soloist: null, tacken: "" }, g, { editIndex, tacken: g.tacken == null ? "" : String(g.tacken), dvals, dunit: g.unit || "tacken", altenAuto: g.partei === "kontra" && (g.zusatz || {}).alten === 1 });
+      return Object.assign({ zusatz: {}, zusatzFrei: 0, faktoren: [], bockHand: [], dopplungen: 0, winners: [], soloWon: null, soloist: null, tacken: "" }, g, { editIndex, tacken: g.tacken == null ? "" : String(g.tacken), dvals, dunit: g.unit || "tacken", dbock: !!g.bock, altenAuto: g.partei === "kontra" && (g.zusatz || {}).alten === 1 });
     }
     const rp = DK.replay(s), n = s.players.length;
     let active;
@@ -912,9 +915,12 @@
     if (g.kind === "direkt") {
       const direkt = {};
       for (const p of g.active) { const v = parseNum(g.dvals[p]); if (v) direkt[p] = v; }
-      return { kind: "direkt", active: g.active, direkt, unit: g.dunit === "euro" ? "euro" : "tacken" };
+      const dg = { kind: "direkt", active: g.active, direkt, unit: g.dunit === "euro" ? "euro" : "tacken" };
+      if (g.dbock) dg.bock = true;
+      return dg;
     }
-    delete g.dvals; delete g.dunit; delete g.altenAuto;
+    delete g.dvals; delete g.dunit; delete g.altenAuto; delete g.dbock;
+    if (!g.schwarz) delete g.schwarz;
     if (g.kind !== "normal" || !g.partei) delete g.partei;
     g.tacken = String(g.tacken).trim() === "" ? "" : Math.round(Number(String(g.tacken).replace(",", ".")) || 0);
     if (g.kind === "solo") { delete g.winners; } else { delete g.soloist; delete g.soloWon; g.pflicht = false; }
@@ -947,7 +953,8 @@
           <input class="input numin" id="dv-${i}" data-dv="${i}" inputmode="decimal" autocomplete="off" placeholder="0" value="${esc(d.dvals[i] ?? "")}">
           <button class="iconbtn" data-act="dv-sign" data-i="${i}" aria-label="Vorzeichen von ${esc(nm[i])} umdrehen">±</button></div>`).join("")}</div>
         <p class="small muted" id="dv-sum"></p>
-        <p class="small muted">Was du hier einträgst, gilt genau so. Bock, Verdoppeln und Faktoren werden nicht angerechnet.</p></section>`;
+        <p class="small muted">Was du hier einträgst, gilt genau so. Bock, Verdoppeln und Faktoren werden nicht angerechnet.</p>
+        ${S.bock ? `<label class="row" style="justify-content:space-between"><span>Löst Bock aus</span><span class="switch"><input type="checkbox" data-d="dbock" ${d.dbock ? "checked" : ""}><span></span></span></label>` : ""}</section>`;
     } else if (solo) {
       h += `<section><span class="label">Ergebnis</span><div class="seg" role="group" aria-label="Solo gewonnen oder verloren"><button data-act="d-solowon" data-v="1" aria-pressed="${d.soloWon === true}">Gewonnen</button><button data-act="d-solowon" data-v="0" aria-pressed="${d.soloWon === false}">Verloren</button></div></section>
         <section><span class="label">Wer hat das Solo gespielt?</span><div class="chips">${d.active.map((i) => `<button class="chip win pchip" style="${pc(dcols[i])}" data-act="d-soloist" data-i="${i}" aria-pressed="${d.soloist === i}">${esc(nm[i])}</button>`).join("")}</div>
@@ -964,6 +971,8 @@
       <button class="btn ${dop ? "gold" : ""} dopp-x2" data-act="d-dopp" data-v="1" ${dop >= stufen.length ? "disabled" : ""}>×2<span class="small">${dop < stufen.length ? esc(stufen[dop]) : "Schluss"}</span></button>
       <span class="dopp-state"><b class="num">×${Math.pow(2, dop)}</b><span class="small muted">${dop ? esc(stufen.slice(0, dop).join(" → ")) : "nicht verdoppelt"}</span></span></div>
       <p class="small muted">Pflichtansage: ein einfaches Re oder Kontra zählt nicht. Jeder Druck verdoppelt: ${esc(stufen.join(", dann "))}.</p></section>`;
+    const swEff = [S.schwarzWertung === "x2" ? "×2" : S.schwarzWertung === "plus1" ? "+1" : "", S.bock && S.schwarzBock ? "Bock" : ""].filter(Boolean).join(" · ");
+    h += `<section><span class="label">Schwarz gespielt?</span><div class="chips"><button class="chip" data-act="d-schwarz" aria-pressed="${!!d.schwarz}">Schwarz${swEff ? ` <span class="cnt">${esc(swEff)}</span>` : ""}</button></div><p class="small muted">Die Verlierer haben keinen Stich gemacht.</p></section>`;
     const zs = S.zusatz.filter((z) => z.on);
     h += `<section><span class="label">Zusatztacken</span>`;
     if (zs.length) h += `<div class="chips">${zs.map((z) => { const c = d.zusatz[z.id] || 0; return `<button class="chip" data-act="d-zus" data-id="${esc(z.id)}" aria-pressed="${c > 0}">${esc(z.name)}${Number(z.tacken) !== 1 ? ` (${fmtN(Number(z.tacken))})` : ""}${c > 1 ? ` <span class="cnt">${c}</span>` : ""}</button>`; }).join("")}</div>
@@ -1172,6 +1181,7 @@
       case "restore": { const b = backups()[+el.dataset.i]; if (b) importJSON(b.data); break; }
       // Eingabe-Blatt
       case "d-kind": d.kind = el.dataset.v; renderSheet(); break;
+      case "d-schwarz": d.schwarz = !d.schwarz; renderSheet(); break;
       case "d-partei": {
         const v = d.partei === el.dataset.v ? null : el.dataset.v;
         d.partei = v;
@@ -1236,6 +1246,7 @@
       return;
     }
     if (el.dataset.d === "pflicht") { draft.pflicht = el.checked; updatePreview(); return; }
+    if (el.dataset.d === "dbock") { draft.dbock = el.checked; updatePreview(); return; }
     if (el.dataset.player) {
       const p = DATA.players.find((x) => x.id === el.dataset.player);
       const v = el.value.trim().replace(/\s+/g, " ").slice(0, 24);
