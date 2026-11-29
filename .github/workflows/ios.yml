@@ -1,6 +1,20 @@
-name: iOS-Projekt prüfen
-# Baut das iOS-Projekt ohne Signatur mit dem neuesten Xcode auf dem Mac-Runner.
-# So fällt vor der Einreichung im App Store auf, wenn etwas nicht kompiliert.
+name: iOS-Projekt prüfen und hochladen
+# Bei jeder Änderung: Tests und ein Bau ohne Signatur für den Simulator.
+# So fällt vor der Einreichung auf, wenn etwas nicht kompiliert.
+#
+# Nur beim Knopf "Run workflow" (workflow_dispatch) zusätzlich: signiert bauen
+# und nach App Store Connect (TestFlight) hochladen. Kein Mac nötig.
+# Bewusst nicht bei jedem Push: Jede hochgeladene Build-Nummer ist bei Apple
+# dauerhaft belegt, auch wenn der Build nie eingereicht wird.
+#
+# Erwartete Repository-Secrets (Anleitung in docs/TESTFLIGHT.md):
+#   IOS_CERTIFICATE_P12_BASE64  Apple-Distribution-Zertifikat samt privatem Schlüssel (.p12), base64
+#   IOS_CERTIFICATE_PASSWORD    Passwort dieser .p12
+#   IOS_PROVISIONING_PROFILE    App-Store-Profil für de.simaehlmann.kreuzdame (.mobileprovision), base64
+#   ASC_KEY_ID                  Schlüssel-ID des App-Store-Connect-API-Schlüssels
+#   ASC_ISSUER_ID               Aussteller-ID (Issuer ID)
+#   ASC_KEY_P8                  Inhalt der .p8-Datei, vollständig samt BEGIN/END
+# Die Team-ID wird aus dem Profil gelesen und braucht kein eigenes Secret.
 on:
   push:
     branches: [main]
@@ -8,16 +22,48 @@ on:
   pull_request:
     paths: ["ios/**", "package.json", "package-lock.json", "capacitor.config.json", "scripts/**", ".github/workflows/ios.yml"]
   workflow_dispatch:
+    inputs:
+      hochladen:
+        description: "Nach App Store Connect (TestFlight) hochladen?"
+        type: boolean
+        default: true
+
+# Zwei schnelle Pushes: der ältere Lauf wird abgebrochen. Ein Upload-Lauf
+# (Knopf) wird nie abgebrochen, damit kein halber Upload entsteht.
+concurrency:
+  group: ios-${{ github.ref }}-${{ github.event_name }}
+  cancel-in-progress: ${{ github.event_name != 'workflow_dispatch' }}
+
 jobs:
   ios:
-    runs-on: macos-latest
+    # Festgepinnt statt macos-latest (wie bei Zirkelwerk): GitHub benennt die
+    # Mac-Abbilder seit Xcode 27 nach der Xcode-Fassung. Ab April 2027 nimmt
+    # Apple nur noch Builds mit dem iOS-27-SDK an.
+    runs-on: xcode-27
+    env:
+      APP_ID: de.simaehlmann.kreuzdame
+      SIGNIEREN: ${{ github.event_name == 'workflow_dispatch' }}
     steps:
       - uses: actions/checkout@v4
-      - name: Neuestes Xcode wählen
+        with:
+          persist-credentials: false
+
+      # Nur fertige Fassungen: Ein Build mit einer Beta lässt sich zwar
+      # hochladen, aber nicht zur Prüfung einreichen.
+      - name: Xcode 27 wählen
         run: |
-          XC=$(ls -d /Applications/Xcode_*.app | grep -v -i beta | sort -V | tail -1)
+          set -e
+          XC=$(ls -d /Applications/Xcode_27.*.app 2>/dev/null | grep -E '/Xcode_27\.[0-9.]+\.app$' | sort -V | tail -1)
+          [ -n "$XC" ] || { echo "::error::Kein fertiges Xcode 27 auf diesem Läufer gefunden."; ls /Applications | grep -i '^Xcode' || true; exit 1; }
           sudo xcode-select -s "$XC"
           xcodebuild -version
+          SDK=$(xcodebuild -version -sdk iphoneos SDKVersion)
+          echo "iOS-SDK: $SDK"
+          case "$SDK" in
+            27.*|2[89].*|[3-9][0-9].*) ;;
+            *) echo "::error::iOS-SDK $SDK – Apple verlangt ab April 2027 mindestens 27."; exit 1 ;;
+          esac
+
       - uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -35,6 +81,185 @@ jobs:
       - name: iOS-App bauen (Simulator, ohne Signatur)
         shell: bash
         run: |
+          set -o pipefail
           xcodebuild -project ios/App/App.xcodeproj -scheme App -configuration Release \
             -sdk iphonesimulator -destination "generic/platform=iOS Simulator" \
             CODE_SIGNING_ALLOWED=NO build | tail -40
+
+      # ---- Ab hier nur beim Knopf "Run workflow" ----
+      - name: Signierschlüssel einrichten
+        id: signieren
+        if: env.SIGNIEREN == 'true'
+        env:
+          ZERT_B64: ${{ secrets.IOS_CERTIFICATE_P12_BASE64 }}
+          ZERT_PW: ${{ secrets.IOS_CERTIFICATE_PASSWORD }}
+          PROFIL_B64: ${{ secrets.IOS_PROVISIONING_PROFILE }}
+        run: |
+          set -e
+          if [ -z "$ZERT_B64" ] || [ -z "$PROFIL_B64" ]; then
+            echo "::warning::Zertifikat oder Profil fehlt in den Secrets – signierter Build wird übersprungen."
+            echo "vorhanden=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          # Unsichtbare Zeichen entfernen, die beim Kopieren mitkommen können.
+          saeubern() {
+            printf '%s' "$1" | sed '1s/^\xEF\xBB\xBF//' | tr -d ' \t\r\n' | base64 -d
+          }
+          ZERT="$RUNNER_TEMP/dist.p12"
+          PROFIL="$RUNNER_TEMP/profil.mobileprovision"
+          saeubern "$ZERT_B64" > "$ZERT"
+          saeubern "$PROFIL_B64" > "$PROFIL"
+          [ -s "$ZERT" ]   || { echo "::error::Das Zertifikat ließ sich nicht dekodieren."; exit 1; }
+          [ -s "$PROFIL" ] || { echo "::error::Das Profil ließ sich nicht dekodieren."; exit 1; }
+
+          # Eigener Wegwerf-Schlüsselbund; der Läufer wird nach dem Lauf verworfen.
+          BUND="$RUNNER_TEMP/signieren.keychain-db"
+          BUND_PW=$(uuidgen)
+          security create-keychain -p "$BUND_PW" "$BUND"
+          security set-keychain-settings -lut 21600 "$BUND"
+          security unlock-keychain -p "$BUND_PW" "$BUND"
+          security import "$ZERT" -P "$ZERT_PW" -A -t cert -f pkcs12 -k "$BUND" \
+            || { echo "::error::Zertifikat ließ sich nicht importieren – stimmt das Passwort?"; exit 1; }
+          # Ohne diese Zeile fragt codesign per Dialog nach Erlaubnis und hängt.
+          security set-key-partition-list -S apple-tool:,apple: -k "$BUND_PW" "$BUND" > /dev/null
+          security list-keychain -d user -s "$BUND" login.keychain-db
+          security find-identity -v -p codesigning "$BUND" | grep -q "Apple Distribution" \
+            || { echo "::error::In der .p12 steckt kein Apple-Distribution-Zertifikat."; security find-identity -v -p codesigning "$BUND"; exit 1; }
+
+          # Profil lesen und prüfen, ob es zu Kreuzdame gehört.
+          PLIST="$RUNNER_TEMP/profil.plist"
+          security cms -D -i "$PROFIL" > "$PLIST"
+          UUID=$(/usr/libexec/PlistBuddy -c 'Print :UUID' "$PLIST")
+          TEAM=$(/usr/libexec/PlistBuddy -c 'Print :TeamIdentifier:0' "$PLIST")
+          PROFIL_APP=$(/usr/libexec/PlistBuddy -c 'Print :Entitlements:application-identifier' "$PLIST")
+          ABLAUF=$(/usr/libexec/PlistBuddy -c 'Print :ExpirationDate' "$PLIST")
+          if /usr/libexec/PlistBuddy -c 'Print :ProvisionedDevices' "$PLIST" >/dev/null 2>&1; then
+            echo "::error::Das Profil enthält Geräte – das ist ein Entwicklungs- oder Ad-hoc-Profil. Gebraucht wird Distribution → App Store Connect."; exit 1
+          fi
+          rm -f "$PLIST"
+          echo "Profil gilt für: $PROFIL_APP (Team $TEAM, gültig bis $ABLAUF)"
+          [ "$PROFIL_APP" = "$TEAM.$APP_ID" ] \
+            || { echo "::error::Profil gehört zu '$PROFIL_APP', gebaut wird '$APP_ID'."; exit 1; }
+
+          mkdir -p "$HOME/Library/MobileDevice/Provisioning Profiles"
+          cp "$PROFIL" "$HOME/Library/MobileDevice/Provisioning Profiles/$UUID.mobileprovision"
+          rm -f "$ZERT" "$PROFIL"
+          echo "uuid=$UUID" >> "$GITHUB_OUTPUT"
+          echo "team=$TEAM" >> "$GITHUB_OUTPUT"
+          echo "vorhanden=true" >> "$GITHUB_OUTPUT"
+
+      # Signatur nur für das App-Ziel auf "manuell" stellen (nur auf dem
+      # Läufer, nicht im Repo). Über die Kommandozeile gesetzt, gälte das
+      # Profil auch für die Swift-Pakete der Plugins, und der Bau bräche ab.
+      - name: Signiert bauen (Archiv)
+        if: steps.signieren.outputs.vorhanden == 'true'
+        env:
+          UUID: ${{ steps.signieren.outputs.uuid }}
+          TEAM: ${{ steps.signieren.outputs.team }}
+        shell: bash
+        run: |
+          set -eo pipefail
+          node -e '
+            const fs = require("fs");
+            const f = "ios/App/App.xcodeproj/project.pbxproj";
+            let s = fs.readFileSync(f, "utf8");
+            const alt = "CODE_SIGN_STYLE = Automatic;";
+            const n = s.split(alt).length - 1;
+            if (n !== 2) { console.error("Erwartet 2× " + alt + " (Debug und Release des App-Ziels), gefunden: " + n); process.exit(1); }
+            s = s.split(alt).join(
+              "CODE_SIGN_STYLE = Manual; DEVELOPMENT_TEAM = " + process.env.TEAM +
+              "; PROVISIONING_PROFILE_SPECIFIER = \"" + process.env.UUID +
+              "\"; \"CODE_SIGN_IDENTITY[sdk=iphoneos*]\" = \"Apple Distribution\";");
+            fs.writeFileSync(f, s);
+            console.log("App-Ziel auf manuelle Signatur gestellt.");
+          '
+          xcodebuild -project ios/App/App.xcodeproj -scheme App -configuration Release \
+            -destination "generic/platform=iOS" DEVELOPMENT_TEAM="$TEAM" \
+            -archivePath "$RUNNER_TEMP/Kreuzdame.xcarchive" archive | tail -40
+
+          # Gegenprobe: Was steckt wirklich im Archiv?
+          APP="$RUNNER_TEMP/Kreuzdame.xcarchive/Products/Applications/App.app"
+          [ -d "$APP" ] || { echo "::error::Keine App im Archiv gefunden."; exit 1; }
+          BUNDLE=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$APP/Info.plist")
+          VERSION=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$APP/Info.plist")
+          BUILD=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$APP/Info.plist")
+          echo "Bundle-ID $BUNDLE, Version $VERSION, Build $BUILD"
+          [ "$BUNDLE" = "$APP_ID" ] || { echo "::error::Bundle-ID ist '$BUNDLE', erwartet '$APP_ID'."; exit 1; }
+          echo "### Kreuzdame $VERSION (Build $BUILD)" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: IPA erzeugen
+        if: steps.signieren.outputs.vorhanden == 'true'
+        env:
+          UUID: ${{ steps.signieren.outputs.uuid }}
+          TEAM: ${{ steps.signieren.outputs.team }}
+        shell: bash
+        run: |
+          set -eo pipefail
+          OPT="$RUNNER_TEMP/ExportOptions.plist"
+          cat > "$OPT" <<EOF
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <dict>
+            <key>method</key><string>app-store-connect</string>
+            <key>destination</key><string>export</string>
+            <key>teamID</key><string>${TEAM}</string>
+            <key>signingStyle</key><string>manual</string>
+            <key>signingCertificate</key><string>Apple Distribution</string>
+            <key>provisioningProfiles</key>
+            <dict>
+              <key>${APP_ID}</key><string>${UUID}</string>
+            </dict>
+            <key>uploadSymbols</key><true/>
+            <key>manageAppVersionAndBuildNumber</key><false/>
+          </dict>
+          </plist>
+          EOF
+          plutil -lint "$OPT"
+          xcodebuild -exportArchive -archivePath "$RUNNER_TEMP/Kreuzdame.xcarchive" \
+            -exportOptionsPlist "$OPT" -exportPath "$RUNNER_TEMP/ipa" | tail -20
+          ls -la "$RUNNER_TEMP/ipa"
+          IPA=$(find "$RUNNER_TEMP/ipa" -name '*.ipa' | head -1)
+          [ -n "$IPA" ] || { echo "::error::Keine IPA erzeugt."; exit 1; }
+          mv "$IPA" "$RUNNER_TEMP/ipa/Kreuzdame.ipa"
+
+      - name: IPA als Download ablegen
+        if: steps.signieren.outputs.vorhanden == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: Kreuzdame-ios-ipa
+          path: ${{ runner.temp }}/ipa/Kreuzdame.ipa
+          retention-days: 14
+          if-no-files-found: error
+
+      - name: In App Store Connect hochladen (TestFlight)
+        if: steps.signieren.outputs.vorhanden == 'true' && inputs.hochladen
+        env:
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+        run: |
+          set -e
+          if [ -z "$ASC_KEY_ID" ] || [ -z "$ASC_ISSUER_ID" ] || [ -z "$ASC_KEY_P8" ]; then
+            echo "::warning::Keine App-Store-Connect-Schlüssel hinterlegt – Upload übersprungen. Die IPA liegt als Download im Lauf."
+            exit 0
+          fi
+          # altool sucht den Schlüssel genau hier, unter genau diesem Namen.
+          mkdir -p "$HOME/private_keys"
+          KEY="$HOME/private_keys/AuthKey_${ASC_KEY_ID}.p8"
+          printf '%s\n' "$ASC_KEY_P8" | tr -d '\r' > "$KEY"
+          grep -q "BEGIN PRIVATE KEY" "$KEY" || { echo "::error::ASC_KEY_P8 enthält keinen vollständigen Schlüssel (BEGIN PRIVATE KEY fehlt)."; rm -f "$KEY"; exit 1; }
+          IPA="$RUNNER_TEMP/ipa/Kreuzdame.ipa"
+
+          # Erst prüfen, dann senden: findet Fehler, bevor eine Build-Nummer verbraucht ist.
+          xcrun altool --validate-app -f "$IPA" -t ios --apiKey "$ASC_KEY_ID" --apiIssuer "$ASC_ISSUER_ID"
+          xcrun altool --upload-app -f "$IPA" -t ios --apiKey "$ASC_KEY_ID" --apiIssuer "$ASC_ISSUER_ID"
+          rm -f "$KEY"
+          echo "Hochgeladen. Nach 5 bis 30 Minuten erscheint der Build in App Store Connect unter TestFlight." | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Schlüsselbund entfernen
+        if: always() && steps.signieren.outputs.vorhanden == 'true'
+        run: |
+          security delete-keychain "$RUNNER_TEMP/signieren.keychain-db" || true
+          rm -f "$HOME/private_keys/"AuthKey_*.p8
