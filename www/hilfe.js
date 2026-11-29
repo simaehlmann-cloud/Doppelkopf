@@ -27,11 +27,12 @@
       <li><b>Spiel eintragen:</b> Unten auf „+ Spiel eintragen“. Bei Doppelkopf die zwei Gewinner antippen (beim Solo: „Solo“, gewonnen oder verloren, dann den Solisten) und die Tacken eintragen. Bei Skat Alleinspieler, Spiel, Spitzen und Ergebnis antippen: Den Spielwert rechnet die App.</li>
       <li><b>Mitlesen:</b> Im Reiter „Stand“ seht ihr, wer vorne liegt, wer gibt, wer aussetzt und ob Bock ist. Der Reiter „Spiele“ ist der Spielblock wie auf Papier.</li>
       <li><b>Korrigieren:</b> Im Spielblock auf ein Spiel tippen, ändern oder löschen. Alles danach wird sofort neu gerechnet. Gelöschtes liegt 30 Tage im Papierkorb (Einstellungen).</li>
+      <li><b>Jemand geht früher:</b> Bei mehr Spielern als nötig im Reiter „Regeln“ unter „Wer spielt noch mit?“ auf „Hört auf“ tippen. Ab dem nächsten Spiel geht es ohne diese Person weiter. Mit „Jetzt abrechnen“ ist sie gleich ausbezahlt, die App zieht das am Ende ab.</li>
       <li><b>Abrechnen:</b> „Abend beenden“ zeigt die Abrechnung mit „Wer zahlt wem?“. Mit „Ergebnis teilen“ geht sie z. B. per WhatsApp an die Runde.</li>
       <li><b>Schnelles Spiel:</b> Für jedes Spiel ohne Regelwerk. Auf der Startseite „Schnelles Spiel“, Namen eintragen, dann pro Spiel nur die Beträge je Spieler (Punkte oder Euro). Bock und Bockrunden gehen per Antippen. Am Ende „Spiel beenden“ für die Abrechnung.</li>
       <li><b>Sichern:</b> Die Daten liegen nur auf diesem Gerät. Speichert ab und zu eine Sicherungsdatei (Einstellungen → Sicherung), z. B. in eure Cloud oder per Nachricht an euch selbst. Damit zieht ihr auch auf ein neues Handy um.</li>
     </ol>
-    <p class="small muted">Regeln für einen laufenden Abend ändert ihr in dessen Reiter „Regeln“. Die App rechnet dann alle Spiele dieses Abends neu. Die Standardregeln für neue Abende stehen unter „Einstellungen“, getrennt für Doppelkopf und Skat.</p>
+    <p class="small muted">Regeln für einen laufenden Abend ändert ihr in dessen Reiter „Regeln“. Die App rechnet dann alle Spiele dieses Abends neu. Die Standardregeln für neue Abende stehen unter „Einstellungen“, getrennt für Doppelkopf und Skat. Dort speichert ihr auch Regelvorlagen (z. B. „Stammtisch“, „Familie“) und wählt sie beim neuen Abend aus. „Unsere Hausregeln“ setzt alles auf den Anfang zurück.</p>
   </section>
 
   <section id="h-doko"><h2>Doppelkopf in Kürze</h2>
@@ -54,7 +55,7 @@
         <li><b>Zweite Dulle sticht die erste:</b> Liegen beide Herz-Zehnen in einem Stich, gewinnt die zweite (oft außer im letzten Stich).</li>
         <li><b>Schweinchen:</b> Wer beide Karo-Asse hat, darf sie zu den höchsten Trümpfen machen. Als eigener Faktor in den Regeln einstellbar.</li>
         <li><b>Armut:</b> Wer höchstens drei Trümpfe hat, darf sie einem Partner geben, der dafür mitspielt.</li>
-        <li><b>Re und Kontra zählen:</b> Ohne Pflichtansage bringt jede Ansage (Re, Kontra) Extrapunkte. In der App über eigene Zusatztacken oder Faktoren abbildbar.</li>
+        <li><b>Re und Kontra zählen:</b> Ohne Pflichtansage verdoppelt schon jedes Re oder Kontra. In der App schaltet ihr dafür in den Regeln „Pflichtansage“ aus.</li>
       </ul></details>
   </section>
 
@@ -81,7 +82,7 @@
 
   <section id="h-rechnen"><h2>So rechnet Kreuzdame</h2>
     <details open><summary>Doppelkopf</summary>
-      <p>Ihr tragt die <b>Tacken</b> ein, die das Spiel bringt. Pflichtansage: Ein einfaches Re oder Kontra zählt nicht. Jeder Druck auf „×2“ verdoppelt: Gegenansage ×2, Sub ×4, In ×8. Dazu kommen Zusatztacken, eigene Faktoren, Schwarz und Bock. Gewinner bekommen den Wert, Verlierer zahlen ihn. Der Solist bekommt bzw. zahlt das Dreifache. Euro = Tacken × Cent pro Tacken, auf Wunsch mit Höchstbetrag pro Spiel oder Abend. Wurde verdoppelt und gibt es Bock nur bei Kontra-Sieg, muss Re oder Kontra angetippt sein. Wer die Tacken nicht selbst zählen will, öffnet „Tacken zählen lassen“: gewonnen 1, je 1 für keine 90, 60, 30 und je 1 für jede Absage.</p></details>
+      <p>Ihr tragt die <b>Tacken</b> ein, die das Spiel bringt. Pflichtansage: Ein einfaches Re oder Kontra zählt nicht. Jeder Druck auf „×2“ verdoppelt: Gegenansage ×2, Sub ×4, In ×8 (ohne Pflichtansage zählt schon Re oder Kontra ×2). Dazu kommen Zusatztacken, eigene Faktoren, Schwarz und Bock. Gewinner bekommen den Wert, Verlierer zahlen ihn. Der Solist bekommt bzw. zahlt das Dreifache, mit einem Solo-Faktor in den Regeln entsprechend mehr. Euro = Tacken × Cent pro Tacken, auf Wunsch mit Höchstbetrag pro Spiel oder Abend. Wurde verdoppelt und gibt es Bock nur bei Kontra-Sieg, muss Re oder Kontra angetippt sein. Wer die Tacken nicht selbst zählen will, öffnet „Tacken zählen lassen“: gewonnen 1, je 1 für keine 90, 60, 30 und je 1 für jede Absage.</p></details>
     <details><summary>Skat</summary>
       <p>Die App rechnet den Spielwert aus Spiel, Spitzen und Extras und zieht bei verlorenen Spielen doppelt ab. Je nach Einstellung schreibt sie wie auf der <b>Skatliste</b> (nur der Alleinspieler bekommt Punkte, wahlweise nach Seeger-Fabian) oder der Alleinspieler <b>kassiert von jedem Gegner</b>. Bei der Liste wird am Ende so abgerechnet, dass jeder jedem die Differenz der Punkte zahlt (oder gegen den Durchschnitt). Euro = Punkte × Cent pro Punkt, auf Wunsch mit Höchstbetrag pro Spiel (je Gegenspieler) oder pro Abend. Statt Bockrunden lassen sich Ramschrunden spielen.</p></details>
     <details><summary>Schnelles Spiel</summary>
@@ -94,7 +95,7 @@
     <details><summary>Wo sind meine Daten?</summary><p>Nur auf diesem Gerät. Es gibt kein Konto und keinen Server. Darum ist die Sicherungsdatei wichtig, wenn ihr das Handy wechselt oder die Browserdaten löscht.</p></details>
     <details><summary>Ich habe aus Versehen etwas gelöscht.</summary><p>Gelöschte Spiele und Abende liegen 30 Tage im Papierkorb (Einstellungen → Papierkorb). Außerdem legt die App automatisch Sicherungen der letzten Stände an.</p></details>
     <details><summary>Was kostet Kreuzdame?</summary><p>Im Browser ist alles kostenlos. In den Apps aus dem Play Store und App Store ist ein Abend gratis, danach gibt es die Vollversion als einmaligen Kauf für 3,99 € (kein Abo). Der Gratisabend beginnt mit dem ersten gespeicherten Spiel und läuft 12 Stunden oder bis ihr ihn beendet. Löschen oder Abbrechen gibt ihn nicht wieder frei. Eingetragene Abende bleiben immer sichtbar. Auf einem neuen Handy holt „Käufe wiederherstellen“ (Einstellungen → Vollversion) den Kauf zurück.</p></details>
-    <details><summary>Wir spielen mit anderen Regeln.</summary><p>Fast alles lässt sich unter „Einstellungen“ anpassen, für Doppelkopf und Skat getrennt. Was die App nicht rechnen muss, passt in die Hausregeln-Notiz.</p></details>
+    <details><summary>Wir spielen mit anderen Regeln.</summary><p>Fast alles lässt sich unter „Einstellungen“ anpassen oder abschalten, für Doppelkopf und Skat getrennt. Verschiedene Regelsätze speichert ihr als Vorlagen. Was die App nicht rechnen muss, passt in die Hausregeln-Notiz.</p></details>
   </section>
 
   <section><div class="row"><a class="btn small" href="#datenschutz">Datenschutz</a><a class="btn small" href="#impressum">Impressum</a></div><p class="small muted">Kreuzdame ${version}</p></section>

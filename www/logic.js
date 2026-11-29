@@ -32,10 +32,12 @@
       tackenCent: 10,
       limitEuro: 0, // Höchstbetrag, den jemand zahlt (0 = kein Limit)
       limitModus: "spiel", // spiel | abend – gilt der Höchstbetrag pro Spiel oder für den ganzen Abend
-      soloModus: "standard", // standard (×3) | doppelt (Spielwert ×2, dann ×3)
+      soloFaktor: 1, // Spielwert eines Solos ×1 (Solist ×3, jeder Gegner ×1), ×2 = „Solo zählt doppelt“ …
       schreibweise: "nullsumme", // nullsumme | nurGewinner
       aussetzerImSolo: false, // Aussetzer zählt im Solo als Gegenspieler
       // Pflichtansage: einfaches Re/Kontra zählt nicht. Gegenansage ×2, dann Sub ×2, dann In ×2.
+      // Ohne Pflichtansage verdoppelt schon Re oder Kontra, die Gegenansage verdoppelt noch einmal.
+      pflichtansage: true,
       subErlaubt: true,
       inErlaubt: true,
       kontraAlten: false, // Kontra tippt „Gegen die Alten“ automatisch an
@@ -47,6 +49,7 @@
         { id: "doppelkopf", name: "Voller (Doppelkopf)", tacken: 1, on: true },
         { id: "karlchen", name: "Karlchen", tacken: 1, on: true },
         { id: "alten", name: "Gegen die Alten", tacken: 1, on: true },
+        { id: "geklopft", name: "Geklopft", tacken: 1, on: true },
       ],
       // Bock
       bock: true,
@@ -88,6 +91,11 @@
     out.bockMax = Math.round(num(out.bockMax, 1, 4, 2));
     out.geplanteRunden = Math.round(num(out.geplanteRunden, 0, 99, 0));
     out.pflichtAnzahl = Math.round(num(out.pflichtAnzahl, 1, 9, 1));
+    // Bis 3.2: soloModus "doppelt" (Spielwert ×2). Ab 3.3 ist der Faktor frei wählbar.
+    if (!(s && "soloFaktor" in s)) out.soloFaktor = s && s.soloModus === "doppelt" ? 2 : 1;
+    out.soloFaktor = Number(out.soloFaktor) > 0 ? num(out.soloFaktor, 0.5, 10, 1) : 1;
+    delete out.soloModus;
+    out.pflichtansage = out.pflichtansage !== false;
     return out;
   }
 
@@ -103,7 +111,7 @@
     if (S.aussetzen === "manuell") return null;
     if (n === 5) return [dealer];
     if (n === 6) {
-      const o = order || [0, 1, 2, 3, 4, 5];
+      const o = order && order.length === 6 ? order : [0, 1, 2, 3, 4, 5];
       return [dealer, o[(o.indexOf(dealer) + 3) % 6]];
     }
     return null;
@@ -111,11 +119,13 @@
 
   /** Stufen der Verdoppelung, die in dieser Runde erlaubt sind. */
   function dopplungsStufen(S) {
-    const st = ["Gegenansage"];
+    const st = S.pflichtansage === false ? ["Re/Kontra", "Gegenansage"] : ["Gegenansage"];
     if (S.subErlaubt) st.push("Sub");
     if (S.inErlaubt) st.push("In");
     return st;
   }
+  /** Ab wie vielen Verdoppelungen gab es eine Gegenansage? Mit Pflichtansage ab der ersten. */
+  const gegenStufe = (S) => (S.pflichtansage === false ? 2 : 1);
   /** Anzahl der gültigen Verdoppelungen eines Spiels (begrenzt durch die Einstellungen). */
   function dopplungen(g, S) {
     const d = Math.round(Number(g.dopplungen) || 0);
@@ -184,9 +194,10 @@
       parts.push({ label: BOCK_NAMES[level] || "Bock ×" + level, mult: m });
     }
     const solo = g.kind === "solo";
-    if (solo && S.soloModus === "doppelt") {
-      mult *= 2;
-      parts.push({ label: "Solo zählt doppelt", mult: 2 });
+    const sf = Number(S.soloFaktor) || 1;
+    if (solo && sf !== 1) {
+      mult *= sf;
+      parts.push({ label: sf === 2 ? "Solo zählt doppelt" : "Solo ×" + String(sf).replace(".", ","), mult: sf });
     }
     const value = base * mult;
     const scores = {};
@@ -223,7 +234,7 @@
     if (g.schwarz && S.schwarzBock) t.push("Schwarz");
     const a = S.bockAuto || {};
     if (a.soloVerloren && g.kind === "solo" && !g.soloWon) t.push(AUTO_TRIGGERS.soloVerloren);
-    if (dopplungen(g, S) > 0) {
+    if (dopplungen(g, S) >= gegenStufe(S)) {
       if (S.bockGegenansage === "immer") t.push(AUTO_TRIGGERS.gegenansage);
       else if (S.bockGegenansage === "kontra" && g.kind !== "solo" && g.partei === "kontra") t.push("Gegenansage, Kontra gewinnt");
     }
@@ -259,79 +270,155 @@
    * Spielt einen Abend von vorne durch und liefert alle Ergebnisse.
    * Weil alles aus der Liste der Spiele berechnet wird, wirken Korrekturen sofort auf alles Spätere.
    */
+  /**
+   * Passive Spieler: Wer im Laufe des Abends aufhört, wird ab einem Spiel passiv gesetzt (und kann wieder einsteigen).
+   * session.passiv = [{ id, p, beforeGame, aktiv }] – gilt ab Spiel beforeGame (0-basiert), in der Reihenfolge der Liste.
+   */
+  function passivEvents(session, n) {
+    const ev = Array.isArray(session.passiv) ? session.passiv : [];
+    return ev.filter((e) => e && Number.isInteger(e.p) && e.p >= 0 && e.p < n && Number.isInteger(e.beforeGame) && e.beforeGame >= 0)
+      .map((e, k) => ({ e, k })).sort((a, b) => a.e.beforeGame - b.e.beforeGame || a.k - b.k).map((x) => x.e);
+  }
+  /** Wer ist vor Spiel gi passiv? gi = Infinity für das nächste Spiel (alle Änderungen). Liefert ein Set. */
+  function passivSet(ev, gi) {
+    const P = new Set();
+    for (const e of ev) {
+      if (e.beforeGame > gi) break;
+      if (e.aktiv) P.delete(e.p);
+      else P.add(e.p);
+    }
+    return P;
+  }
+  function passivAt(session, gi) {
+    const ev = passivEvents(session, session.players.length);
+    return [...passivSet(ev, gi == null ? Infinity : gi)].sort((a, b) => a - b);
+  }
+  /** Nächster nicht passiver Spieler in der Sitzordnung nach d (d selbst, wenn sonst keiner da ist). */
+  function nextActive(order, d, P) {
+    const n = order.length, k = order.indexOf(d);
+    for (let s = 1; s <= n; s++) {
+      const c = order[(k + s) % n];
+      if (!P.has(c)) return c;
+    }
+    return d;
+  }
+  /**
+   * Rotation, Runden und Anwesenheit für replay (Doppelkopf und Skat gleich).
+   * Ohne passive Spieler verhält sich alles wie vorher: Geber rückt reihum, eine Runde hat n Spiele.
+   */
+  function tableTracker(session, n) {
+    const ev = passivEvents(session, n);
+    let dealer = session.startDealer || 0;
+    let order = Array.from({ length: n }, (_, i) => i);
+    const sitz = (session.sitz || []).filter((c) => validOrder(c.order, n)).slice().sort((a, b) => a.beforeGame - b.beforeGame);
+    const T = {
+      any: ev.length > 0,
+      P: new Set(),
+      round: 1,
+      pos: 0,
+      get dealer() { return dealer; },
+      get order() { return order; },
+      get nA() { return n - T.P.size; },
+      activeOrder: () => order.filter((i) => !T.P.has(i)),
+      /** Vor Spiel gi (last: vor dem nächsten, noch nicht gespielten Spiel). */
+      at(gi, last) {
+        for (const c of sitz) {
+          if (c.beforeGame === gi || (last && c.beforeGame > gi)) {
+            order = c.order.slice();
+            if (c.dealer >= 0 && c.dealer < n) dealer = c.dealer;
+          }
+        }
+        T.P = passivSet(ev, last ? Infinity : gi);
+        if (T.P.has(dealer)) dealer = nextActive(order, dealer, T.P);
+        if (T.pos >= T.nA) { T.round++; T.pos = 0; } // weniger Spieler: die Runde ist schon voll
+      },
+      /** Nach einem Spiel: Geber weiter. Liefert true, wenn die Runde damit zu Ende ist. */
+      advance() {
+        dealer = nextActive(order, dealer, T.P);
+        T.pos++;
+        if (T.pos >= T.nA) { T.round++; T.pos = 0; return true; }
+        return false;
+      },
+    };
+    return T;
+  }
+
+  /**
+   * Spielt einen Abend von vorne durch und liefert alle Ergebnisse.
+   * Weil alles aus der Liste der Spiele berechnet wird, wirken Korrekturen sofort auf alles Spätere.
+   */
   function replay(session) {
     const S = normalizeSettings(session.settings);
     const n = session.players.length;
-    let dealer = session.startDealer || 0;
-    let order = Array.from({ length: n }, (_, i) => i); // Sitzordnung im Uhrzeigersinn (Spieler-Indizes)
-    let adv = 0;
-    // Sitzordnung von Hand geändert: [{beforeGame, order, dealer}] gilt ab diesem Spiel
-    const sitz = (session.sitz || []).filter((c) => validOrder(c.order, n)).slice().sort((a, b) => a.beforeGame - b.beforeGame);
-    const applySitz = (gi, last) => {
-      for (const c of sitz) {
-        if (c.beforeGame === gi || (last && c.beforeGame > gi)) {
-          order = c.order.slice();
-          if (c.dealer >= 0 && c.dealer < n) dealer = c.dealer;
-        }
-      }
-    };
+    const T = tableTracker(session, n);
     const queue = [];
     const st = startValues(session);
     const totals = st.tacken.slice();
     const results = [];
     const extraBock = session.bockExtra || []; // [{afterGame: index}] von Hand nachgetragen
+    // Mit passiven Spielern: Geld wird je Spiel nur unter den Anwesenden verrechnet (rel, in Tacken)
+    const nurG = S.schreibweise === "nurGewinner";
+    const relStart = nurG ? st.tacken.map((t) => t - st.tacken.reduce((a, b) => a + b, 0) / (n || 1)) : st.tacken.slice();
+    const rel = relStart.slice();
 
     const pushExtra = (gi) => {
-      for (const e of extraBock) if (e.afterGame === gi) (e.minus ? removeBockRound : addBockRound)(queue, n, S);
+      for (const e of extraBock) if (e.afterGame === gi) (e.minus ? removeBockRound : addBockRound)(queue, T.nA, S);
     };
+    T.at(0);
     pushExtra(-1);
 
     session.games.forEach((g, gi) => {
-      applySitz(gi);
+      T.at(gi);
+      const P = T.P;
       const raw = queue.length ? queue.shift() : 0;
       const level = S.bock ? Math.min(raw, S.bockMax) : 0;
-      const sitting = session.players.map((_, i) => i).filter((i) => !(g.active || []).includes(i));
+      const sitting = session.players.map((_, i) => i).filter((i) => !(g.active || []).includes(i) && !P.has(i));
       const r = evalGame(g, S, level, sitting);
       r.level = level;
-      r.dealer = dealer;
+      r.dealer = T.dealer;
       r.sitting = sitting;
-      r.round = Math.floor(adv / n) + 1;
-      r.inRound = (adv % n) + 1;
+      r.passiv = [...P].sort((a, b) => a - b);
+      r.round = T.round;
+      r.inRound = T.pos + 1;
       r.triggers = S.bock ? bockTriggers(g, S, r) : [];
-      capGame(r, S, n);
+      capGame(r, S, T.nA);
       r.bockRounds = S.bock ? (S.bockProSpiel === "jeder" ? r.triggers.length : Math.min(1, r.triggers.length)) : 0;
-      for (let k = 0; k < r.bockRounds; k++) addBockRound(queue, n, S);
+      for (let k = 0; k < r.bockRounds; k++) addBockRound(queue, T.nA, S);
       const advance = !(g.pflicht && S.pflichtGeberBleibt);
       r.advance = advance;
-      if (advance) {
-        dealer = order[(order.indexOf(dealer) + 1) % n];
-        adv++;
-      }
-      r.roundEnd = advance && adv % n === 0;
+      r.roundEnd = advance ? T.advance() : false;
       for (const [p, v] of Object.entries(r.scores)) totals[p] += v;
+      if (T.any) {
+        const pres = session.players.map((_, i) => i).filter((i) => !P.has(i));
+        const avg = nurG ? pres.reduce((a, i) => a + (r.scores[i] || 0), 0) / (pres.length || 1) : 0;
+        for (const i of pres) rel[i] += (r.scores[i] || 0) - avg;
+      }
       r.cum = totals.slice();
       results.push(r);
       if (S.bock) pushExtra(gi);
     });
 
-    applySitz(session.games.length, true);
+    T.at(session.games.length, true);
     const nextLevel = S.bock ? Math.min(queue[0] || 0, S.bockMax) : 0;
     const planned = S.geplanteRunden;
-    const round = Math.floor(adv / n) + 1;
+    const round = T.round;
     return {
       S,
       results,
       totals,
       start: st,
+      rel: T.any ? rel : undefined,
+      relStart: T.any ? relStart : undefined,
       next: {
-        dealer,
-        sitting: sitOut(dealer, n, S, order),
-        order: order.slice(),
+        dealer: T.dealer,
+        sitting: sitOut(T.dealer, T.nA, S, T.activeOrder()),
+        passiv: [...T.P].sort((a, b) => a - b),
+        order: T.order.slice(),
         round,
-        inRound: (adv % n) + 1,
+        inRound: T.pos + 1,
         level: nextLevel,
         queue: S.bock ? queue.map((x) => Math.min(x, S.bockMax)) : [],
-        gamesLeftInRound: n - (adv % n),
+        gamesLeftInRound: T.nA - T.pos,
         lastRound: planned > 0 && round === planned,
         plannedDone: planned > 0 && round > planned,
       },
@@ -409,9 +496,11 @@
   }
 
   /** Geldbeträge in Cent je Spieler. Bei "nur Gewinner" gegen den Durchschnitt. Euro-Startwerte kommen dazu. */
-  function balances(totals, S, startCents) {
+  function balances(totals, S, startCents, rel) {
     const cent = Number(S.tackenCent) || 0;
     const add = (i) => (startCents ? startCents[i] || 0 : 0);
+    // Mit passiven Spielern: je Spiel nur unter den Anwesenden verrechnet (siehe replay)
+    if (rel) return rel.map((t, i) => t * cent + add(i));
     if (S.schreibweise === "nurGewinner") {
       const avg = totals.reduce((a, b) => a + b, 0) / (totals.length || 1);
       return totals.map((t, i) => (t - avg) * cent + add(i));
@@ -420,7 +509,7 @@
   }
   /** Geld eines durchgerechneten Abends (inklusive Übertrag). */
   function money(rp) {
-    const b = balances(rp.totals, rp.S, rp.start.cents);
+    const b = balances(rp.totals, rp.S, rp.start.cents, rp.rel);
     return rp.S.limitModus === "spiel" ? b.map((v) => Math.round(v)) : capBalances(b, rp.S);
   }
 
@@ -448,7 +537,7 @@
   function capped(rp) {
     const L = Math.round((Number(rp.S.limitEuro) || 0) * 100);
     if (!L || rp.S.limitModus === "spiel") return [];
-    return balances(rp.totals, rp.S, rp.start.cents).map((v, i) => (Math.round(v) < -L ? i : -1)).filter((i) => i >= 0);
+    return balances(rp.totals, rp.S, rp.start.cents, rp.rel).map((v, i) => (Math.round(v) < -L ? i : -1)).filter((i) => i >= 0);
   }
 
   /** Möglichst wenige Zahlungen, damit alle ausgeglichen sind. Eingabe in Cent. */
@@ -480,6 +569,27 @@
     return out;
   }
 
+  /**
+   * Vorab abgerechnet: session.abgerechnet = [{ id, p, ts, nach, zahlungen: [[von, an, cent]] }].
+   * Bereits gezahlte Beträge werden vom Endstand abgezogen, damit am Ende nur noch der Rest offen ist.
+   */
+  function nachVorab(bal, session) {
+    const out = bal.map((v) => Math.round(v));
+    for (const a of (session && session.abgerechnet) || []) {
+      for (const z of (a && a.zahlungen) || []) {
+        const [f, t, c] = z;
+        if (out[f] == null || out[t] == null || !(c > 0)) continue;
+        out[f] += c;
+        out[t] -= c;
+      }
+    }
+    return out;
+  }
+  /** Zahlungen, mit denen Spieler p jetzt ausgeglichen ist (bal schon nach früheren Vorab-Zahlungen). */
+  function vorabZahlungen(bal, p) {
+    return transfers(bal).filter((z) => z[0] === p || z[1] === p);
+  }
+
   function pflichtOffen(session) {
     const S = normalizeSettings(session.settings);
     const done = session.players.map(() => 0);
@@ -496,7 +606,7 @@
 
   /** Muss beim Normalspiel Re oder Kontra angetippt werden? Ja, wenn verdoppelt wurde und nur ein Kontra-Sieg Bock gibt. */
   function parteiNoetig(g, S) {
-    return g.kind === "normal" && !!S.bock && S.bockGegenansage === "kontra" && dopplungen(g, S) > 0;
+    return g.kind === "normal" && !!S.bock && S.bockGegenansage === "kontra" && dopplungen(g, S) >= gegenStufe(S);
   }
 
   /** Prüft ein Spiel. Leeres Tacken-Feld zählt als 0. S (Regeln) wird für das Nullspiel ohne Gewinner gebraucht. */
@@ -531,7 +641,7 @@
   }
 
   const api = {
-    BOCK_NAMES, AUTO_TRIGGERS, uid, dopplungsStufen, dopplungen, defaultSettings, normalizeSettings, sitOut, validOrder, baseTacken, capBalances, capped, capGame, direktScores,
+    BOCK_NAMES, AUTO_TRIGGERS, uid, gegenStufe, passivEvents, passivSet, passivAt, nextActive, tableTracker, nachVorab, vorabZahlungen, dopplungsStufen, dopplungen, defaultSettings, normalizeSettings, sitOut, validOrder, baseTacken, capBalances, capped, capGame, direktScores,
     evalGame, bockTriggers, replay, balances, money, startValues, transfers, pflichtOffen, validateGame, isNullspiel, parteiNoetig, euro,
   };
   if (typeof module !== "undefined" && module.exports) module.exports = api;

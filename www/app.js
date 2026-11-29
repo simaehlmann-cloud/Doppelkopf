@@ -5,7 +5,7 @@
   const SK = window.SK;
   const QS = window.QS;
   const KL = window.KL;
-  const APP_VERSION = "3.2.2";
+  const APP_VERSION = "3.3.0";
   const LS_KEY = "kreuzdame.v2";
   const BK_KEY = "kreuzdame.sicherungen";
   const TRASH_DAYS = 30;
@@ -19,7 +19,7 @@
   /* ---------- Daten ---------- */
   let DATA = emptyData();
   function emptyData() {
-    return { version: 2, players: [], defaults: DK.defaultSettings(), skatDefaults: SK.defaultSettings(), schnellDefaults: QS.defaultSettings(), sessions: {}, trash: [], lastExport: 0, view: { block: "laufend" } };
+    return { version: 2, players: [], defaults: DK.defaultSettings(), skatDefaults: SK.defaultSettings(), schnellDefaults: QS.defaultSettings(), vorlagen: [], sessions: {}, trash: [], lastExport: 0, view: { block: "laufend" } };
   }
   function normalize(d) {
     const out = Object.assign(emptyData(), d || {});
@@ -34,6 +34,9 @@
     out.defaults = DK.normalizeSettings(out.defaults);
     out.skatDefaults = SK.normalizeSettings(out.skatDefaults);
     out.schnellDefaults = QS.normalizeSettings(out.schnellDefaults);
+    // Regelvorlagen (ab 3.3): benannte Regelsätze für Doppelkopf und Skat
+    out.vorlagen = (Array.isArray(out.vorlagen) ? out.vorlagen : []).filter((v) => v && typeof v === "object" && v.id && typeof v.name === "string" && (v.game === "doppelkopf" || v.game === "skat"))
+      .map((v) => ({ id: String(v.id), name: v.name.slice(0, 40) || "Vorlage", game: v.game, ts: Number(v.ts) || 0, settings: (v.game === "skat" ? SK : DK).normalizeSettings(v.settings) }));
     out.sessions = out.sessions && typeof out.sessions === "object" && !Array.isArray(out.sessions) ? out.sessions : {};
     // Kaputte Abende (z. B. aus einer beschädigten Datei) würden die ganze App lahmlegen.
     // Sie werden nicht gelöscht, sondern beiseitegelegt und bleiben in Sicherungsdateien erhalten.
@@ -59,6 +62,12 @@
       for (const g of s.games) if (!Array.isArray(g.active)) g.active = [];
       if (!(s.startDealer >= 0 && s.startDealer < s.players.length)) s.startDealer = 0;
       s.bockExtra = Array.isArray(s.bockExtra) ? s.bockExtra : [];
+      // Passive Spieler und Vorab-Abrechnungen (ab 3.3)
+      const np = (s.players || []).length;
+      s.passiv = Array.isArray(s.passiv) ? s.passiv.filter((e) => e && Number.isInteger(e.p) && e.p >= 0 && e.p < np && Number.isInteger(e.beforeGame) && e.beforeGame >= 0) : [];
+      const okP = (x) => Number.isInteger(x) && x >= 0 && x < np;
+      s.abgerechnet = Array.isArray(s.abgerechnet) ? s.abgerechnet.filter((a) => a && okP(a.p) && Array.isArray(a.zahlungen)) : [];
+      for (const a of s.abgerechnet) a.zahlungen = a.zahlungen.filter((z) => Array.isArray(z) && okP(z[0]) && okP(z[1]) && z[0] !== z[1] && Number.isInteger(z[2]) && z[2] > 0);
       s.sitz = Array.isArray(s.sitz) ? s.sitz.filter((c) => c && DK.validOrder(c.order, (s.players || []).length)) : [];
       s.playerIds = Array.isArray(s.playerIds) ? s.playerIds : [];
       // Ältere oder importierte Abende: fehlende Spieler-IDs nachtragen
@@ -136,7 +145,12 @@
   const rpKernel = (rp) => (rp.skat ? SK : rp.schnell ? QS : DK);
   const moneyOf = (rp) => rpKernel(rp).money(rp);
   const cappedOf = (rp) => rpKernel(rp).capped(rp);
-  const balancesOf = (rp, totals, cents) => rpKernel(rp).balances(totals, rp.S, cents);
+  // Mit passiven Spielern rechnet der Kern relativ (rel); ohne Übertrag wird dessen Anteil abgezogen.
+  const balancesOf = (rp, totals, cents) => rpKernel(rp).balances(totals, rp.S, cents, rp.rel && (cents ? rp.rel : rp.rel.map((v, i) => v - rp.relStart[i])));
+  /** Was am Ende noch zu zahlen ist: Endstand minus Vorab-Abrechnungen. */
+  const offenOf = (s, rp) => DK.nachVorab(moneyOf(rp), s);
+  /** Mindestzahl aktiver Spieler am Tisch. */
+  const minAktiv = (s) => (isSkat(s) ? 3 : 4);
   /** Schnelles Spiel in Euro: Die Stände sind Cent und werden als Euro angezeigt. */
   const isEuroSchnell = (s) => isSchnell(s) && QS.normalizeSettings(s.settings).einheit === "euro";
   /** Einheit der Punkte: Doppelkopf zählt Tacken, Skat und schnelles Spiel Punkte. */
@@ -151,8 +165,9 @@
       if (raw) {
         DATA = normalize(JSON.parse(raw));
         migrateKontraAlten(raw);
+        migrateGeklopft();
       } else {
-        DATA.migr = ["kontraAlten"];
+        DATA.migr = ["kontraAlten", "geklopft"];
         if (isNative) nativeRestorePending = true;
       }
     } catch (e) {
@@ -195,6 +210,21 @@
         },
       }), 300);
     }
+  }
+  /**
+   * Version 3.3: Neues Zusatztacken „Geklopft“. Einmalig in die Standardregeln und in laufende Doppelkopf-Abende
+   * aufnehmen. Es ändert keinen Spielwert, weil noch kein Spiel es angetippt hat.
+   */
+  function migrateGeklopft() {
+    if (DATA.migr.includes("geklopft")) return;
+    const add = (S) => {
+      if (!S || !Array.isArray(S.zusatz) || S.zusatz.some((z) => z && (z.id === "geklopft" || /geklopft/i.test(z.name || "")))) return;
+      S.zusatz.push({ id: "geklopft", name: "Geklopft", tacken: 1, on: true });
+    };
+    add(DATA.defaults);
+    for (const s of Object.values(DATA.sessions)) if (!s.closed && !s.game) add(s.settings);
+    DATA.migr.push("geklopft");
+    save();
   }
   let lastSnapshot = 0;
   function save(opts) {
@@ -683,7 +713,7 @@
     const rp = replayOf(s), nm = names(s), n = nm.length, sh = shown(s, rp), cols = sessionColors(s), F = (v) => fmtPt(s, v);
     const css = getComputedStyle(document.documentElement), c = (k, d) => css.getPropertyValue(k).trim() || d;
     const C = { bg: c("--card", "#fff"), ink: c("--ink", "#16201c"), muted: c("--muted", "#5a6a63"), line: c("--line", "#d6dfda"), felt: c("--felt", "#15473e"), feltInk: c("--felt-ink", "#eef6f2"), pos: c("--pos", "#1d7a4c"), neg: c("--neg", "#b3352b"), gold: c("--gold", "#c9902a") };
-    const money = rp.S.tackenCent && !isEuroSchnell(s), ges = money ? moneyOf(rp) : null, tr = money ? DK.transfers(ges) : [];
+    const money = rp.S.tackenCent && !isEuroSchnell(s), ges = money ? moneyOf(rp) : null, tr = money ? DK.transfers(offenOf(s, rp)) : [];
     const colW = 96, artW = 170, numW = 34, rowH = 30, pad = 16, headH = 64, thH = 34;
     const W = pad * 2 + numW + artW + colW * n;
     const rows = rp.results.length + (rp.start.any && !sh.hide ? 1 : 0);
@@ -739,7 +769,7 @@
     }
     if (tr.length) {
       y += 14;
-      x.fillStyle = C.ink; x.font = `700 14px ${body}`; x.fillText("Wer zahlt wem?", pad, y + 10);
+      x.fillStyle = C.ink; x.font = `700 14px ${body}`; x.fillText((s.abgerechnet || []).length ? "Wer zahlt wem? (noch offen, ohne Vorab-Zahlungen)" : "Wer zahlt wem?", pad, y + 10);
       y += 24;
       x.font = `400 13px ${body}`;
       for (const [a, b, v] of tr) { x.fillStyle = C.ink; x.fillText(`${nm[a]} zahlt an ${nm[b]}: ${euro(v)}`, pad, y + 8); y += 24; }
@@ -847,6 +877,7 @@
     s.bockExtra = s.bockExtra.map((e) => (e.afterGame >= idx ? Object.assign({}, e, { afterGame: e.afterGame + 1 }) : e));
     const shifted = t.sitzShift || [];
     s.sitz = (s.sitz || []).map((c) => (shifted.includes(c.id) ? Object.assign({}, c, { beforeGame: c.beforeGame + 1 }) : c));
+    s.passiv = (s.passiv || []).map((c) => (shifted.includes(c.id) ? Object.assign({}, c, { beforeGame: c.beforeGame + 1 }) : c));
     s.updated = Date.now();
     return true;
   }
@@ -987,7 +1018,7 @@
   /** Namen der Regeln, die sich zwischen zwei Regelsätzen unterscheiden. */
   const RULE_NAMES = {
     tackenCent: "Cent pro Tacken", limitEuro: "Höchstbetrag", limitModus: "Höchstbetrag", schreibweise: "Schreibweise",
-    soloModus: "Wert eines Solos", aussetzerImSolo: "Aussetzer im Solo", subErlaubt: "Sub/In", inErlaubt: "Sub/In",
+    soloFaktor: "Wert eines Solos", pflichtansage: "Pflichtansage", aussetzerImSolo: "Aussetzer im Solo", subErlaubt: "Sub/In", inErlaubt: "Sub/In",
     schwarzWertung: "Schwarz", schwarzBock: "Schwarz", kontraAlten: "Gegen die Alten", faktoren: "Faktoren", zusatz: "Zusatztacken",
     // Skat
     centProPunkt: "Cent pro Punkt", zahlweise: "Abrechnung", abrechnung: "Abrechnung", aussetzerZahlen: "Abrechnung",
@@ -1021,15 +1052,20 @@
     const p = [];
     p.push(S.tackenCent ? `${fmtN(S.tackenCent)} Cent pro Tacken` : "ohne Geld");
     if (S.tackenCent) p.push(limitText(S));
+    if (S.pflichtansage === false) p.push("ohne Pflichtansage");
     p.push("Verdoppeln bis " + DK.dopplungsStufen(S).slice(-1)[0] + " (×" + Math.pow(2, DK.dopplungsStufen(S).length) + ")");
     const f = S.faktoren.filter((x) => x.on).map((x) => `${x.name} ×${fmtN(Number(x.mult))}`);
     if (f.length) p.push(f.join(", "));
     p.push(S.bock ? `Bock bis ${DK.BOCK_NAMES[S.bockMax]}` : "ohne Bock");
-    p.push(S.soloModus === "doppelt" ? "Solo zählt doppelt" : "Solist ×3");
+    p.push(soloText(S));
     if (S.schreibweise === "nurGewinner") p.push("nur Gewinner schreiben");
     if (S.pflichtsolo) p.push(`${S.pflichtAnzahl} Pflichtsolo`);
     p.push(S.aussetzen === "geber" ? "Geber setzt aus" : "Aussetzer von Hand");
     return p.join(" · ");
+  }
+  function soloText(S) {
+    const f = Number(S.soloFaktor) || 1;
+    return f === 1 ? "Solist ×3" : f === 2 ? "Solo zählt doppelt" : `Solo ×${fmtN(f)}`;
   }
   function schnellRulesSummary(S) {
     S = QS.normalizeSettings(S);
@@ -1051,6 +1087,60 @@
     return p.join(" · ");
   }
 
+  /* ---------- Regelvorlagen ---------- */
+  const HAUS_NAME = { doppelkopf: "Unsere Hausregeln", skat: "Grundeinstellung" };
+  const MAX_VORLAGEN = 30;
+  /** Alle Vorlagen einer Spielart: zuerst die fest eingebaute zum Zurücksetzen, dann die eigenen. */
+  function vorlagenFor(game) {
+    const K = game === "skat" ? SK : DK;
+    return [{ id: "haus", name: HAUS_NAME[game], game, fest: true, settings: K.defaultSettings() }].concat(DATA.vorlagen.filter((v) => v.game === game));
+  }
+  const findVorlage = (game, id) => vorlagenFor(game).find((v) => v.id === id) || null;
+  /** Gleiche Regeln? Notiz und Bildschirm-Einstellung zählen nicht. */
+  const sameRules = (K, a, b) => !ruleDiffs(K.normalizeSettings(a), K.normalizeSettings(b)).length;
+  /** Regeln aus einer Vorlage. Notiz und Bildschirm-Einstellung kommen aus keep, wenn angegeben. */
+  function vorlageSettings(v, keep) {
+    const S = JSON.parse(JSON.stringify(v.settings));
+    if (keep) { S.wachHalten = keep.wachHalten; S.notiz = keep.notiz; }
+    return (v.game === "skat" ? SK : DK).normalizeSettings(S);
+  }
+  function vorlageForm(scope) {
+    return `<form class="addform" data-form="vorlage" data-scope="${scope}"><input class="input" name="vname" placeholder="Name der Vorlage" maxlength="40" autocomplete="off" enterkeyhint="done" aria-label="Name der neuen Vorlage"><button class="btn" type="submit">Als Vorlage speichern</button></form>`;
+  }
+  function vorlagenSection(game) {
+    const K = game === "skat" ? SK : DK, D = game === "skat" ? DATA.skatDefaults : DATA.defaults;
+    const rows = vorlagenFor(game).map((v) => {
+      const aktiv = sameRules(K, v.settings, D), ak = "vl-del-" + v.id;
+      return `<div class="lrow vrow">${v.fest ? `<span><b>${esc(v.name)}</b><span class="hint">Fest eingebaut, zum Zurücksetzen</span></span>` : `<input class="input" aria-label="Name der Vorlage ${esc(v.name)}" data-vorlage="${esc(v.id)}" value="${esc(v.name)}" maxlength="40">`}
+        ${aktiv ? `<span class="badge">Standard</span>` : `<button class="btn small" data-act="vl-default" data-id="${esc(v.id)}" data-game="${game}">Laden</button>`}
+        ${v.fest ? `<span></span>` : `<button class="btn small ${armed === ak ? "armed" : ""}" data-act="vl-del" data-arm="${ak}" data-id="${esc(v.id)}" aria-label="${esc(v.name)} löschen">${armed === ak ? "Löschen?" : "✕"}</button>`}</div>`;
+    }).join("");
+    return `<section class="sgroup"><header><h3>Regelvorlagen</h3><p class="small muted">Speichere eure Regeln unter einem Namen, z. B. „Stammtisch“ oder „Familie“. Beim neuen Abend wählst du, mit welcher Vorlage ihr spielt. „Laden“ macht eine Vorlage zu deinem Standard. Gleicher Name überschreibt die Vorlage.</p></header>
+      <div class="srule wide"><div class="listed">${rows}</div></div>
+      <div class="srule wide">${vorlageForm(game === "skat" ? "skat" : "default")}</div></section>`;
+  }
+  /** Speichert Regeln als Vorlage. Gibt es den Namen schon, wird die Vorlage aktualisiert. */
+  function saveVorlage(game, settings, name) {
+    name = String(name || "").trim().replace(/\s+/g, " ").slice(0, 40);
+    if (!name) { toast("Gib der Vorlage einen Namen."); return false; }
+    if (name.toLowerCase() === HAUS_NAME[game].toLowerCase()) { toast(`„${HAUS_NAME[game]}“ ist fest eingebaut. Nimm einen anderen Namen.`); return false; }
+    const K = game === "skat" ? SK : DK, S = K.normalizeSettings(JSON.parse(JSON.stringify(settings)));
+    const ex = DATA.vorlagen.find((v) => v.game === game && v.name.toLowerCase() === name.toLowerCase());
+    if (ex) {
+      const old = ex.settings;
+      ex.settings = S; ex.ts = Date.now();
+      save(); render();
+      toast(`Vorlage „${ex.name}“ aktualisiert`, { label: "Rückgängig", run: () => { ex.settings = old; save(); render(); } });
+      return true;
+    }
+    if (DATA.vorlagen.filter((v) => v.game === game).length >= MAX_VORLAGEN) { toast(`Mehr als ${MAX_VORLAGEN} Vorlagen gehen nicht. Lösch zuerst eine.`); return false; }
+    const v = { id: DK.uid(), name, game, ts: Date.now(), settings: S };
+    DATA.vorlagen.push(v);
+    save(); render();
+    toast(`Vorlage „${name}“ gespeichert`);
+    return true;
+  }
+
   /* ---------- Neuer Abend ---------- */
   let neu = null;
   function initNeu(game) {
@@ -1066,6 +1156,7 @@
       newName: "",
       startUnit: "tacken",
       startVals: {}, // nach Name, weil sich die Reihenfolge noch ändern kann
+      vorlage: "", // leer = Standardregeln, sonst id einer Regelvorlage
     };
   }
   /** Wie viele Spieler gehen bei dieser Spielart? */
@@ -1098,9 +1189,17 @@
       h += `</section><section><h3>Was tragt ihr ein?</h3><div class="seg" role="group" aria-label="Einheit"><button data-act="neu-einheit" data-v="punkte" aria-pressed="${neu.einheit !== "euro"}">Punkte</button><button data-act="neu-einheit" data-v="euro" aria-pressed="${neu.einheit === "euro"}">Euro-Beträge</button></div>
         ${neu.einheit === "euro" ? `<p class="small muted">Ihr tragt pro Spiel direkt Euro ein, z. B. 0,50. Die Einheit lässt sich später nicht mehr ändern.</p>` : `<div class="srule"><div class="txt"><label for="neu-cent">Cent pro Punkt</label><div class="hint">0 heißt ohne Geld.</div></div><input class="input numin" style="width:96px" id="neu-cent" data-neu="cent" inputmode="decimal" autocomplete="off" value="${esc(neu.cent)}"></div><p class="small muted">Die Einheit lässt sich später nicht mehr ändern, der Cent-Wert schon.</p>`}`;
     }
-    h += `</section><section><h3>Regeln</h3><p class="small muted">${esc(schnell ? schnellRulesSummary(Object.assign({}, DATA.schnellDefaults, { einheit: neu.einheit, centProPunkt: parseNum(neu.cent) })) : skat ? skatRulesSummary(DATA.skatDefaults) : rulesSummary(DATA.defaults))}</p><p class="small muted">${schnell ? "Bock stellst du später im Reiter „Regeln“ ein." : `Das sind deine Standardregeln für ${skat ? "Skat" : "Doppelkopf"}. Du kannst sie für diesen Abend später im Reiter „Regeln“ ändern.`}</p></section>
+    const vl = schnell ? null : findVorlage(neu.game, neu.vorlage), NS = schnell ? null : neuSettings();
+    const vsel = schnell ? "" : `<div class="field"><label class="label" for="neu-vorlage">Regeln für diesen Abend</label><select class="input" id="neu-vorlage" data-neu="vorlage"><option value="" ${vl ? "" : "selected"}>Meine Standardregeln</option>${vorlagenFor(neu.game).map((v) => `<option value="${esc(v.id)}" ${vl && vl.id === v.id ? "selected" : ""}>Vorlage: ${esc(v.name)}</option>`).join("")}</select></div>`;
+    h += `</section><section><h3>Regeln</h3>${vsel}<p class="small muted">${esc(schnell ? schnellRulesSummary(Object.assign({}, DATA.schnellDefaults, { einheit: neu.einheit, centProPunkt: parseNum(neu.cent) })) : skat ? skatRulesSummary(NS) : rulesSummary(NS))}</p><p class="small muted">${schnell ? "Bock stellst du später im Reiter „Regeln“ ein." : `${vl ? `Das ist die Vorlage „${esc(vl.name)}“.` : `Das sind deine Standardregeln für ${skat ? "Skat" : "Doppelkopf"}.`} Du kannst sie für diesen Abend später im Reiter „Regeln“ ändern. Vorlagen legst du in den Einstellungen an.`}</p></section>
       <section>${n < lo ? `<p class="err">Es fehlen noch ${lo - n} Spieler.</p>` : n > hi ? `<p class="err">${GAME_NAMES[neu.game]} geht mit höchstens ${hi} Spielern. Nimm ${n - hi} vom Tisch.</p>` : ""}<button class="btn primary block" data-act="neu-start" ${n < lo || n > hi ? "disabled" : ""}>${schnell ? "Spiel starten" : "Abend starten"}</button></section></main>`;
     return h;
+  }
+  /** Regeln für den neuen Abend: gewählte Vorlage oder Standard. */
+  function neuSettings() {
+    const D = neu.game === "skat" ? DATA.skatDefaults : DATA.defaults;
+    const v = findVorlage(neu.game, neu.vorlage);
+    return v ? vorlageSettings(v, { wachHalten: D.wachHalten, notiz: v.settings.notiz }) : JSON.parse(JSON.stringify(D));
   }
   function addPlayer(name) {
     name = String(name || "").trim().replace(/\s+/g, " ").slice(0, 24);
@@ -1123,7 +1222,7 @@
     const s = {
       id: DK.uid(), name: neu.name.trim() || (schnell ? "Schnelles Spiel" : "Spielabend"), created: Date.now(), updated: Date.now(),
       players: neu.players.map((n) => ensurePlayer(DATA, n).name), playerIds: ids, startDealer: schnell ? 0 : neu.startDealer,
-      settings: JSON.parse(JSON.stringify(neu.game === "skat" ? DATA.skatDefaults : schnell ? DATA.schnellDefaults : DATA.defaults)), games: [], bockExtra: [], closed: false,
+      settings: schnell ? JSON.parse(JSON.stringify(DATA.schnellDefaults)) : neuSettings(), games: [], bockExtra: [], passiv: [], abgerechnet: [], closed: false,
     };
     if (neu.game !== "doppelkopf") s.game = neu.game;
     const [lo, hi] = neuRange();
@@ -1159,7 +1258,8 @@
     } else {
       h += `<span class="st">Runde <b>${nx.round}${S.geplanteRunden ? " von " + S.geplanteRunden : ""}</b> · Spiel <b>${nx.inRound}</b></span>`;
       if (S.showDealer) h += `<span class="st">Geber <b>${esc(nm[nx.dealer])}</b></span>`;
-      if (n > (isSkat(s) ? 3 : 4)) h += `<span class="st">Setzt aus <b>${nx.sitting ? nx.sitting.map((i) => esc(nm[i])).join(", ") : "von Hand wählen"}</b></span>`;
+      if (n - nx.passiv.length > minAktiv(s)) h += `<span class="st">Setzt aus <b>${nx.sitting ? nx.sitting.map((i) => esc(nm[i])).join(", ") : "von Hand wählen"}</b></span>`;
+      if (nx.passiv.length) h += `<span class="st">Aufgehört <b>${nx.passiv.map((i) => esc(nm[i])).join(", ")}</b></span>`;
       if (nx.level) h += `<span class="st bock">Nächstes Spiel <b>${DK.BOCK_NAMES[nx.level]} ×${fmtN(Math.pow(S.bockMult, nx.level))}</b></span>`;
       if (nx.ramschRunde) h += `<span class="st bock">Nächstes Spiel <b>Ramschrunde</b></span>`;
       const diff = ruleDiffs(S, kernel(s).normalizeSettings(isSkat(s) ? DATA.skatDefaults : DATA.defaults));
@@ -1212,8 +1312,8 @@
     if (!s.closed && nx.lastRound) h += `<div class="banner"><span><b>Letzte Runde!</b> Noch ${nx.gamesLeftInRound} ${plural(nx.gamesLeftInRound, "Spiel", "Spiele")}, dann ist die geplante Rundenzahl erreicht.</span></div>`;
     if (!s.closed && nx.plannedDone) h += `<div class="banner"><span><b>Geplante Runden geschafft.</b> Zeit für die Abrechnung.</span><button class="btn small" data-act="close">Abend beenden</button></div>`;
     h += `<section><div class="board">` + order.map((i) => {
-      const out = !s.closed && nx.sitting && nx.sitting.includes(i);
-      return `<div class="pcard tint ${out ? "out" : ""} ${i === leader ? "lead" : ""}" style="${pc(cols[i])}"><span class="nm">${avatar(s.playerIds[i], "sm")}<span>${esc(nm[i])}</span>${i === leader ? `<span class="crown" title="Führt">♣</span>` : ""}${!s.closed && S.showDealer && nx.dealer === i ? `<span class="badge geber">Geber</span>` : ""}${out && nx.dealer !== i ? `<span class="badge">setzt aus</span>` : ""}</span>
+      const gone = !s.closed && (nx.passiv || []).includes(i), out = gone || (!s.closed && nx.sitting && nx.sitting.includes(i));
+      return `<div class="pcard tint ${out ? "out" : ""} ${i === leader ? "lead" : ""}" style="${pc(cols[i])}"><span class="nm">${avatar(s.playerIds[i], "sm")}<span>${esc(nm[i])}</span>${i === leader ? `<span class="crown" title="Führt">♣</span>` : ""}${!s.closed && S.showDealer && nx.dealer === i ? `<span class="badge geber">Geber</span>` : ""}${gone ? `<span class="badge">hat aufgehört</span>` : out && nx.dealer !== i ? `<span class="badge">setzt aus</span>` : ""}</span>
         <span class="pt ${cls(tot[i])}">${F(tot[i])}${euroMode ? " €" : ""}</span>${S.tackenCent && !euroMode ? `<span class="eur">${euro(bal[i])}</span>` : ""}</div>`;
     }).join("") + `</div>${S.tackenCent && s.games.length && !schnell ? `<p class="small muted">Euro: Abend gesamt${S.limitEuro ? ` · ${esc(limitText(S))}` : ""}.</p>` : ""}${schnell && s.games.length && QS.summe({ active: tot.map((_, i) => i), werte: tot }) !== 0 ? `<p class="small muted">Die Summe ist nicht 0. Abgerechnet wird gegen den Durchschnitt${S.tackenCent && !euroMode ? " (Euro-Beträge oben)" : ""}.</p>` : ""}${sh.hide ? `<p class="small muted">Nur dieser Abend. Der Übertrag ist ausgeblendet, zählt in der Abrechnung aber mit.</p>` : ""}</section>`;
     if (s.games.length >= 2) h += verlauf(s, rp, nm, sh);
@@ -1294,7 +1394,7 @@
           const v = r.scores[pi];
           if (!lauf) return v === undefined ? `<td class="v tie">·</td>` : `<td class="v ${cls(v)}">${F(v)}</td>`;
           const c = r.cum[pi] - sh.off[pi];
-          return `<td class="v run"><b class="${cls(c)}">${F(c)}</b><small class="${v === undefined ? "muted" : cls(v)}">${v === undefined ? "setzt aus" : F(v)}</small></td>`;
+          return `<td class="v run"><b class="${cls(c)}">${F(c)}</b><small class="${v === undefined ? "muted" : cls(v)}">${v === undefined ? (r.passiv && r.passiv.includes(pi) ? "aufgehört" : "setzt aus") : F(v)}</small></td>`;
         }).join("") + `</tr>`;
     });
     h += `<tr class="sumrow"><td></td><td><b>${lauf ? "Stand" : "Summe"}</b></td>${sh.totals.map((v) => `<td class="sum ${cls(v)}">${F(v)}</td>`).join("")}</tr>`;
@@ -1323,8 +1423,9 @@
     const order = nm.map((_, i) => i).sort((a, b) => bal[b] - bal[a]);
     const euroMode = isEuroSchnell(s);
     let t = `${s.name} (${fmtDate(s.created)})\n` + order.map((i) => `${nm[i]}: ${euroMode ? euro(bal[i]) : `${sgn(rp.totals[i])} ${unitOf(s)}${rp.S.tackenCent ? ", " + euro(bal[i]) : ""}`}`).join("\n");
-    const tr = DK.transfers(bal);
-    if (rp.S.tackenCent && tr.length) t += "\n\nWer zahlt wem:\n" + tr.map(([a, b, x]) => `${nm[a]} → ${nm[b]}: ${euro(x)}`).join("\n");
+    const tr = DK.transfers(offenOf(s, rp)), vorab = [].concat(...(s.abgerechnet || []).map((x) => x.zahlungen));
+    if (rp.S.tackenCent && vorab.length) t += "\n\nSchon vorab bezahlt:\n" + vorab.map(([a, b, x]) => `${nm[a]} → ${nm[b]}: ${euro(x)}`).join("\n");
+    if (rp.S.tackenCent && tr.length) t += `\n\nWer zahlt wem${vorab.length ? " (noch offen)" : ""}:\n` + tr.map(([a, b, x]) => `${nm[a]} → ${nm[b]}: ${euro(x)}`).join("\n");
     return t + "\n\nGeschrieben mit Kreuzdame";
   }
 
@@ -1351,8 +1452,9 @@
     });
     h += `</tbody></table></div>${rk.re + rk.kontra ? `<p class="small muted">Re gewonnen: <b>${rk.re}</b> · Kontra gewonnen: <b>${rk.kontra}</b></p>` : ""}${rp.start.any ? `<p class="small muted">Inklusive Übertrag von vorherigen Abenden (${rp.start.unit === "euro" ? "in Euro" : "in " + unitOf(s)})${s.hideStart ? ", auch wenn er im Stand ausgeblendet ist" : ""}.</p>` : ""}${schnell ? `<p class="small muted">Abgerechnet wird gegen den Durchschnitt: Ist die Summe aller Stände 0, zahlt jeder genau seinen Stand.</p>` : ""}${!skat && !schnell && S.schreibweise === "nurGewinner" ? `<p class="small muted">Es wurden nur Gewinner-Tacken geschrieben. Der Betrag rechnet gegen den Durchschnitt der Runde.</p>` : ""}${skat ? `<p class="small muted">${S.zahlweise === "kasse" ? "Der Alleinspieler hat bei jedem Spiel von jedem Gegner kassiert bzw. an jeden gezahlt." : S.abrechnung === "differenz" ? "Abrechnung wie auf der Skatliste: Jeder zahlt jedem die Differenz der Punkte." : "Abrechnung gegen den Durchschnitt der Runde."} „Gewonnen“ zählt Spiele als Alleinspieler und Gegenspieler, ohne Ramsch.</p>` : ""}</section>`;
     if (S.tackenCent) {
-      const tr = DK.transfers(bal);
-      h += `<section><h3>Wer zahlt wem?</h3>${tr.length ? `<div class="transfers">${tr.map(([a, b, x]) => `<div class="tr"><b class="pn" style="${pc(acols[a])}">${esc(nm[a])}</b><span class="muted">zahlt an</span><b class="pn" style="${pc(acols[b])}">${esc(nm[b])}</b><span class="amt">${euro(x)}</span></div>`).join("")}</div>` : `<p class="muted">Alle stehen auf null. Niemand muss zahlen.</p>`}
+      const tr = DK.transfers(offenOf(s, rp)), vorab = s.abgerechnet || [];
+      if (vorab.length) h += `<section><h3>Schon vorab bezahlt</h3><div class="transfers">${vorab.map((x) => x.zahlungen.map(([a, b, c]) => `<div class="tr"><b class="pn" style="${pc(acols[a])}">${esc(nm[a])}</b><span class="muted">hat bezahlt an</span><b class="pn" style="${pc(acols[b])}">${esc(nm[b])}</b><span class="amt">${euro(c)}</span></div>`).join("")).join("")}</div><p class="small muted">Beim Aufhören abgerechnet. Diese Beträge sind unten schon abgezogen.</p></section>`;
+      h += `<section><h3>${vorab.length ? "Wer zahlt wem? (noch offen)" : "Wer zahlt wem?"}</h3>${tr.length ? `<div class="transfers">${tr.map(([a, b, x]) => `<div class="tr"><b class="pn" style="${pc(acols[a])}">${esc(nm[a])}</b><span class="muted">zahlt an</span><b class="pn" style="${pc(acols[b])}">${esc(nm[b])}</b><span class="amt">${euro(x)}</span></div>`).join("")}</div>` : `<p class="muted">${vorab.length ? "Alles ist bezahlt." : "Alle stehen auf null. Niemand muss zahlen."}</p>`}
         <p class="small muted">${euroMode ? "Beträge in Euro eingetragen." : `${fmtN(S.tackenCent)} Cent pro ${skat || schnell ? "Punkt" : "Tacken"}.`}${S.limitEuro ? ` Höchstbetrag ${euro(S.limitEuro * 100)} pro ${S.limitModus === "spiel" ? "Spiel" : "Abend"}.` : ""}</p>${capN.length ? `<p class="small" style="color:var(--gold);font-weight:600">Limit erreicht: ${capN.map((i) => esc(nm[i])).join(", ")} ${capN.length === 1 ? "zahlt" : "zahlen"} nur ${euro(S.limitEuro * 100)}. Die Gewinne sind anteilig gekürzt.</p>` : ""}</section>`;
     }
     if (s.closed && !s.demo && (DATA.lastExport || 0) < (s.updated || 0)) {
@@ -1368,7 +1470,7 @@
     if (!sitzEdit) {
       const o = rp.next.order;
       return `<section><div class="sec-head"><h3>Sitzordnung</h3><button class="linkbtn" data-act="sitz-edit">Ändern</button></div>
-        <p class="small muted">${o.map((i, k) => `${k + 1}. ${esc(nm[i])}${i === rp.next.dealer ? " (gibt als Nächstes)" : ""}`).join(" · ")}</p></section>`;
+        <p class="small muted">${o.map((i, k) => `${k + 1}. ${esc(nm[i])}${i === rp.next.dealer ? " (gibt als Nächstes)" : rp.next.passiv.includes(i) ? " (hat aufgehört)" : ""}`).join(" · ")}</p></section>`;
     }
     const o = sitzEdit.order, cols = sessionColors(s);
     return `<section class="panel" style="gap:12px"><h3>Sitzordnung ändern</h3>
@@ -1391,6 +1493,10 @@
       if (s.start) s.start = Object.assign({}, s.start, { values: order.map((i) => (s.start.values || [])[i] || 0) });
       s.startDealer = order.indexOf(dealer);
       s.sitz = [];
+      // Passive Spieler und Vorab-Abrechnungen zeigen auf die neue Reihenfolge
+      const ni = (x) => order.indexOf(x);
+      s.passiv = (s.passiv || []).map((e) => Object.assign({}, e, { p: ni(e.p) }));
+      s.abgerechnet = (s.abgerechnet || []).map((x) => Object.assign({}, x, { p: ni(x.p), zahlungen: x.zahlungen.map(([f, t, c]) => [ni(f), ni(t), c]) }));
     } else {
       const B = s.games.length;
       s.sitz = (s.sitz || []).filter((c) => c.beforeGame !== B).concat({ id: DK.uid(), beforeGame: B, order: order.slice(), dealer });
@@ -1406,7 +1512,61 @@
     const K = kernel(s), S = K.normalizeSettings(s.settings), diff = ruleDiffs(S, K.normalizeSettings(isSkat(s) ? DATA.skatDefaults : DATA.defaults));
     return sitzSection(s) + `<section><div class="panel"><b>${esc(S.tackenCent ? limitText(S) : "Ohne Geld, kein Höchstbetrag")}</b></div>
       <div class="note">Diese Regeln gelten nur für diesen Abend. Wenn du etwas änderst, rechnet die App alle bisherigen Spiele neu.${diff.length ? ` Deine Standardregeln weichen ab bei: ${esc(diff.join(", "))}.` : ""}</div>
-      <div class="row"><button class="btn small ${armed === "rules-from-default" ? "armed" : ""}" data-act="rules-from-default">${armed === "rules-from-default" ? "Wirklich? Alle Spiele werden neu gerechnet" : "Meine Standardregeln übernehmen"}</button><button class="btn small" data-act="rules-to-default">Als Standard speichern</button></div></section>` + (isSkat(s) ? skatSettingsForm(s.settings, "abend") : settingsForm(s.settings, "abend"));
+      <div class="row"><button class="btn small ${armed === "rules-from-default" ? "armed" : ""}" data-act="rules-from-default">${armed === "rules-from-default" ? "Wirklich? Alle Spiele werden neu gerechnet" : "Meine Standardregeln übernehmen"}</button><button class="btn small" data-act="rules-to-default">Als Standard speichern</button></div>
+      ${vorlagenAbend(s)}</section>` + passivSection(s) + (isSkat(s) ? skatSettingsForm(s.settings, "abend") : settingsForm(s.settings, "abend"));
+  }
+
+  /** Ältere oder Beispielabende haben die Listen für passive Spieler noch nicht. */
+  function ensurePv(s) {
+    if (!Array.isArray(s.passiv)) s.passiv = [];
+    if (!Array.isArray(s.abgerechnet)) s.abgerechnet = [];
+  }
+  /** Text einer Zahlung, z. B. „Anna zahlt 1,20 € an Ben“. */
+  const zahlText = (nm, z) => `${esc(nm[z[0]])} zahlt ${euro(z[2])} an ${esc(nm[z[1]])}`;
+  /**
+   * Wer hört auf? Bei mehr Spielern als nötig kann jemand ab dem nächsten Spiel passiv werden.
+   * Passive Spieler geben nicht, setzen nicht reihum aus und lassen sich vorab abrechnen.
+   */
+  function passivSection(s) {
+    const n = s.players.length, min = minAktiv(s);
+    if (isSchnell(s) || s.closed || n <= min) return "";
+    ensurePv(s);
+    const rp = replayOf(s), nm = names(s), P = rp.next.passiv, nA = n - P.length;
+    const money = !!rp.S.tackenCent, probe = KL.istProbe(LIC, s, KAUF_AKTIV), locked = !!lockOf(s);
+    const offen = money ? offenOf(s, rp) : null, cols = sessionColors(s);
+    const rows = nm.map((name, i) => {
+      const pas = P.includes(i), abr = s.abgerechnet.filter((x) => x.p === i), ak = "pv-abr-" + i;
+      let btn = "";
+      if (!locked) btn = pas ? `<button class="btn small" data-act="pv-ein" data-p="${i}">Wieder dabei</button>` : `<button class="btn small" data-act="pv-aus" data-p="${i}" ${nA <= min ? "disabled" : ""}>Hört auf</button>`;
+      const info = [];
+      if (pas) info.push("hat aufgehört");
+      for (const x of abr) info.push(`Vorab abgerechnet: ${x.zahlungen.length ? x.zahlungen.map((z) => zahlText(nm, z)).join(", ") : "nichts offen"}${locked ? "" : ` <button class="linkbtn small" data-act="pv-undo" data-id="${esc(x.id)}">Zurücknehmen</button>`}`);
+      let act = "";
+      if (pas && money && !locked) {
+        const o = offen[i];
+        if (o) {
+          if (probe) info.push(`${abr.length ? "Noch offen" : "Stand"}: <b class="num ${cls(o)}">${euro(o)}</b>. Abrechnen geht beim Gratisabend erst nach dem Beenden.`);
+          else {
+            info.push(`${abr.length ? "Seit der Abrechnung noch offen" : "Stand"}: <b class="num ${cls(o)}">${euro(o)}</b>`);
+            if (armed === ak) info.push(`<b>${DK.vorabZahlungen(offen, i).map((z) => zahlText(nm, z)).join(", ")}.</b> Das zieht die App am Ende von der Abrechnung ab.`);
+            act = `<button class="btn small ${armed === ak ? "armed" : "primary"}" data-act="pv-abr" data-arm="${ak}" data-p="${i}">${armed === ak ? "Ja, abrechnen" : "Jetzt abrechnen"}</button>`;
+          }
+        } else if (!abr.length) info.push("Nichts offen.");
+      }
+      return `<div class="pvrow ${pas ? "out" : ""}"><span class="pn" style="${pc(cols[i])}">${esc(name)}</span><span class="row" style="gap:6px;justify-content:flex-end">${act}${btn}</span>${info.length ? `<div class="small muted pvinfo">${info.join("<br>")}</div>` : ""}</div>`;
+    }).join("");
+    return `<section><h3>Wer spielt noch mit?</h3><p class="small muted">Wer früher geht, bekommt „Hört auf“. Ab dem nächsten Spiel geht es ohne diese Person weiter: Sie gibt nicht mehr und wird beim Aussetzen übersprungen. Am Tisch bleiben mindestens ${min}.${money ? " „Jetzt abrechnen“ zahlt den Stand gleich aus, die App zieht das am Ende von der Abrechnung ab." : ""}</p>
+      <div class="listed">${rows}</div></section>`;
+  }
+
+  /** Im Reiter „Regeln“: eine Vorlage für diesen Abend laden oder seine Regeln als Vorlage speichern. */
+  function vorlagenAbend(s) {
+    const game = gameOf(s), K = kernel(s), S = K.normalizeSettings(s.settings);
+    const open = String(armed || "").startsWith("vl-session-");
+    return `<details ${open ? "open" : ""}><summary>Regelvorlagen</summary><div class="listed" style="margin-top:8px">
+      ${vorlagenFor(game).map((v) => { const ak = "vl-session-" + v.id, same = sameRules(K, v.settings, S);
+        return `<div class="row" style="justify-content:space-between;flex-wrap:nowrap"><span class="small" style="min-width:0">${esc(v.name)}</span>${same ? `<span class="badge">gilt gerade</span>` : `<button class="btn small ${armed === ak ? "armed" : ""}" data-act="vl-session" data-arm="${ak}" data-id="${esc(v.id)}">${armed === ak ? "Wirklich? Alle Spiele werden neu gerechnet" : "Für diesen Abend laden"}</button>`}</div>`; }).join("")}
+      ${vorlageForm("abend")}</div></details>`;
   }
 
   /** Reiter „Regeln“ beim schnellen Spiel: nur Geld und Bock. */
@@ -1427,7 +1587,6 @@
   /* ---------- Einstellungen ---------- */
   const SEL = {
     aussetzen: [["geber", "Der Geber (bei 6 Spielern: Geber und Gegenüber)"], ["manuell", "Bei jedem Spiel von Hand wählen"]],
-    soloModus: [["standard", "Solist ×3, jeder Gegner ×1"], ["doppelt", "Solo zählt doppelt (Spielwert ×2, dann ×3)"]],
     schreibweise: [["nullsumme", "Gewinner plus, Verlierer minus"], ["nurGewinner", "Nur Gewinner schreiben, Abrechnung gegen den Durchschnitt"]],
     bockGegenansage: [["kontra", "nur wenn Kontra gewinnt"], ["immer", "immer"], ["aus", "nie"]],
     bockProSpiel: [["eine", "zusammen nur eine Bockrunde"], ["jeder", "je Auslöser eine Bockrunde"]],
@@ -1474,13 +1633,13 @@
     <section class="sgroup"><header><h3>Tacken und Geld</h3></header>
       ${numf(scope, "tackenCent", S.tackenCent, "Cent pro Tacken", "0 schaltet die Umrechnung in Euro aus.")}
       ${numf(scope, "limitEuro", S.limitEuro, "Höchstbetrag (€)", "Niemand zahlt mehr. Die Gewinner bekommen dann anteilig weniger. 0 = kein Limit.")}
-      ${sel(scope, "limitModus", S.limitModus, "Höchstbetrag gilt", "Pro Spiel: Jeder zahlt oder bekommt je Spiel höchstens diesen Betrag, der Solist bis zum Dreifachen. Pro Abend: Niemand zahlt am Ende mehr.")}
+      ${S.limitEuro ? sel(scope, "limitModus", S.limitModus, "Höchstbetrag gilt", "Pro Spiel: Jeder zahlt oder bekommt je Spiel höchstens diesen Betrag, der Solist bis zum Dreifachen. Pro Abend: Niemand zahlt am Ende mehr.") : ""}
       ${sel(scope, "schreibweise", S.schreibweise, "Wie wird geschrieben?")}
-      ${sel(scope, "soloModus", S.soloModus, "Wert eines Solos")}
+      ${numf(scope, "soloFaktor", S.soloFaktor, "Faktor für ein Solo", `×1: Jeder Gegner zahlt den Spielwert, der Solist bekommt das Dreifache. ×2: Solo zählt doppelt. Gerade: ${esc(soloText(S))}${Number(S.soloFaktor) === 1 ? "" : ", der Solist bekommt das " + fmtN(3 * S.soloFaktor) + "-Fache"}.`)}
       ${sw(scope, "aussetzerImSolo", S.aussetzerImSolo, "Aussetzer zahlt beim Solo mit", "Er zählt dann als weiterer Gegenspieler, der Solist bekommt bzw. zahlt das Vierfache.")}
     </section>
-    <section class="sgroup"><header><h3>Ansagen und Verdoppeln</h3><p class="small muted">Ihr spielt mit Pflichtansage: Ein einfaches Re oder Kontra zählt nicht. Re auf Kontra (oder Kontra auf Re) verdoppelt, danach kann noch Sub und zuletzt In kommen. Beispiel: 3 Tacken mit Sub ergibt 12.</p></header>
-      ${sw(scope, "subErlaubt", S.subErlaubt, "„Sub“ erlaubt (nochmal ×2)")}
+    <section class="sgroup"><header><h3>Ansagen und Verdoppeln</h3><p class="small muted">${S.pflichtansage === false ? "Ohne Pflichtansage: Schon ein Re oder Kontra verdoppelt." : "Ihr spielt mit Pflichtansage: Ein einfaches Re oder Kontra zählt nicht, erst Re auf Kontra (oder Kontra auf Re) verdoppelt."} Jeder Druck auf ×2 beim Eintragen ist eine Stufe: ${esc(DK.dopplungsStufen(S).map((st, k) => `${st} ×${Math.pow(2, k + 1)}`).join(", "))}.</p></header>
+      ${sw(scope, "pflichtansage", S.pflichtansage !== false, "Pflichtansage", "An: Ein einfaches Re oder Kontra zählt nicht, erst die Gegenansage verdoppelt. Aus: Jede Ansage verdoppelt.")}      ${sw(scope, "subErlaubt", S.subErlaubt, "„Sub“ erlaubt (nochmal ×2)")}
       ${sw(scope, "inErlaubt", S.inErlaubt, "„In“ erlaubt (nochmal ×2, danach ist Schluss)")}
       ${sel(scope, "schwarzWertung", S.schwarzWertung, "Schwarz (Verlierer ohne Stich) zählt", "Beim Eintragen gibt es dafür den Knopf „Schwarz“.")}
       ${sw(scope, "schwarzBock", S.schwarzBock, "Schwarz löst eine Bockrunde aus")}
@@ -1494,21 +1653,20 @@
     </section>
     <section class="sgroup"><header><h3>Bockrunden</h3></header>
       ${sw(scope, "bock", S.bock, "Mit Bockrunden spielen", "Eine Bockrunde hat so viele Spiele, wie Spieler am Tisch sitzen.")}
-      ${numf(scope, "bockMult", S.bockMult, "Faktor pro Bock-Stufe", "Üblich ist ×2: Bock ×2, Doppelbock ×4.")}
+      ${S.bock ? `${numf(scope, "bockMult", S.bockMult, "Faktor pro Bock-Stufe", "Üblich ist ×2: Bock ×2, Doppelbock ×4.")}
       ${sel(scope, "bockMax", S.bockMax, "Höchste Stufe")}
       ${sel(scope, "bockModus", S.bockModus, "Neue Bockrunde während einer Bockrunde")}
       ${sel(scope, "bockProSpiel", S.bockProSpiel, "Mehrere Auslöser in einem Spiel", "Zum Beispiel Herz-Fehl geht durch und Solo verloren im selben Spiel.")}
       <div class="srule wide"><div class="txt"><b>Erkennt die App selbst</b></div></div>
       ${sw(scope, "bockAuto.soloVerloren", S.bockAuto.soloVerloren, DK.AUTO_TRIGGERS.soloVerloren)}
-      ${sel(scope, "bockGegenansage", S.bockGegenansage, "Gegenansage löst Bock aus", "Gegenansage heißt: beim Eintragen mindestens einmal ×2 gedrückt. „Kontra gewinnt“ greift, wenn der Kontra-Knopf gewählt ist.")}
+      ${sel(scope, "bockGegenansage", S.bockGegenansage, "Gegenansage löst Bock aus", `Gegenansage heißt: beim Eintragen mindestens ${S.pflichtansage === false ? "zweimal" : "einmal"} ×2 gedrückt. „Kontra gewinnt“ greift, wenn der Kontra-Knopf gewählt ist.`)}
       ${sw(scope, "bockAuto.nullTacken", S.bockAuto.nullTacken, DK.AUTO_TRIGGERS.nullTacken)}
       <div class="srule wide"><div class="txt"><b>Zum Antippen beim Eintragen</b><div class="hint">Eigene Auslöser, z. B. „Herz-Fehl geht durch“.</div></div></div>
-      ${listEditor(scope, "bockEigene", S.bockEigene, null, null, "Auslöser hinzufügen")}
+      ${listEditor(scope, "bockEigene", S.bockEigene, null, null, "Auslöser hinzufügen")}` : ""}
     </section>
     <section class="sgroup"><header><h3>Pflichtsolo</h3></header>
       ${sw(scope, "pflichtsolo", S.pflichtsolo, "Mit Pflichtsolo spielen", "Die App zeigt an, wer sein Pflichtsolo noch spielen muss.")}
-      ${numf(scope, "pflichtAnzahl", S.pflichtAnzahl, "Pflichtsoli pro Spieler und Abend")}
-      ${sw(scope, "pflichtGeberBleibt", S.pflichtGeberBleibt, "Nach einem Pflichtsolo gibt derselbe Geber noch einmal")}
+      ${S.pflichtsolo ? numf(scope, "pflichtAnzahl", S.pflichtAnzahl, "Pflichtsoli pro Spieler und Abend") + sw(scope, "pflichtGeberBleibt", S.pflichtGeberBleibt, "Nach einem Pflichtsolo gibt derselbe Geber noch einmal") : ""}
     </section>
     <section class="sgroup"><header><h3>Hausregeln-Notiz</h3><p class="small muted">Für alles, was die App nicht rechnen muss, z. B. „Zweite Herz-Zehn sticht die erste“.</p></header>
       <div class="srule wide"><textarea class="input" style="font-family:var(--f-body);font-size:16px" data-set="notiz" data-scope="${scope}" aria-label="Hausregeln-Notiz" maxlength="2000">${esc(S.notiz)}</textarea></div>
@@ -1579,6 +1737,7 @@
     return `<main class="wrap"><section><h2>Einstellungen</h2><p class="muted">Diese Regeln gelten für jeden neuen Abend. Einen laufenden Abend änderst du in seinem Reiter „Regeln“.</p>
       <div class="seg big" role="group" aria-label="Regeln für"><button data-act="set-game" data-v="doppelkopf" aria-pressed="${!skat}">Doppelkopf</button><button data-act="set-game" data-v="skat" aria-pressed="${skat}">Skat</button></div></section>
       ${offen.map(({ s, diff }) => `<div class="banner"><span>Der laufende Abend <b>${esc(s.name)}</b> rechnet noch mit anderen Regeln (${esc(diff.join(", "))}).</span><button class="btn small" data-act="defaults-to-session" data-id="${esc(s.id)}">Auch für diesen Abend übernehmen</button></div>`).join("")}
+      ${vorlagenSection(skat ? "skat" : "doppelkopf")}
       ${skat ? skatSettingsForm(DATA.skatDefaults, "skat") : settingsForm(DATA.defaults, "default")}
       <section class="sgroup"><header><h3>Spieler</h3><p class="small muted">Umbenennen ändert den Namen in allen Abenden und in der Statistik. Tippe auf den Farbpunkt, um die Farbe eines Spielers zu wechseln. ✕ löscht einen Spieler. Hat er schon mitgespielt, wird er nur aus dem Pool genommen.</p></header>
         <div class="srule wide"><div class="listed">${pool.length ? pool.map((p) => `<div class="lrow noval" style="grid-template-columns:auto auto 1fr auto">${avatar(p.id, "sm")}<button class="swatch" style="${pc(p.color)}" data-act="player-color" data-id="${esc(p.id)}" aria-label="Farbe von ${esc(p.name)}: ${COLOR_NAMES[p.color]}. Tippen für die nächste Farbe" title="${COLOR_NAMES[p.color]}"></button><input class="input" aria-label="Name von ${esc(p.name)}" data-player="${esc(p.id)}" value="${esc(p.name)}" maxlength="24">${playerInUse(p.id) ? `<button class="iconbtn" data-act="player-hide" data-id="${esc(p.id)}" aria-label="${esc(p.name)} aus dem Pool nehmen" title="Aus dem Pool nehmen">✕</button>` : `<button class="iconbtn" data-act="player-del" data-id="${esc(p.id)}" aria-label="${esc(p.name)} löschen" title="Löschen">✕</button>`}</div>`).join("") : `<p class="small muted">Noch keine Spieler. Sie kommen beim ersten Abend dazu.</p>`}</div></div>
@@ -1775,12 +1934,15 @@
       if (g.kind === "direkt") for (const [p, v] of Object.entries(g.direkt || {})) dvals[p] = String(v).replace(".", ",");
       return Object.assign({ zusatz: {}, zusatzFrei: 0, faktoren: [], bockHand: [], dopplungen: 0, winners: [], soloWon: null, soloist: null, tacken: "" }, g, { editIndex, tacken: g.tacken == null ? "" : String(g.tacken), dvals, dunit: g.unit || "tacken", dbock: !!g.bock, altenAuto: g.partei === "kontra" && (g.zusatz || {}).alten === 1 });
     }
-    const rp = replayOf(s), n = s.players.length;
+    const rp = replayOf(s), n = s.players.length, P = rp.next.passiv, frei = s.players.map((_, i) => i).filter((i) => !P.includes(i));
     let active;
-    if (rp.next.sitting) active = s.players.map((_, i) => i).filter((i) => !rp.next.sitting.includes(i));
+    if (rp.next.sitting) active = frei.filter((i) => !rp.next.sitting.includes(i));
     else {
       const prev = s.games[s.games.length - 1];
-      active = prev && n > 4 ? prev.active.slice() : s.players.map((_, i) => i).filter((i) => n === 4 || i !== rp.next.dealer).slice(0, 4);
+      active = prev && frei.length > 4 ? prev.active.filter((i) => !P.includes(i)) : frei.filter((i) => frei.length === 4 || i !== rp.next.dealer).slice(0, 4);
+      // Hat jemand vom letzten Tisch aufgehört: mit den Nächsten auffüllen, möglichst nicht mit dem Geber
+      for (const i of frei.filter((x) => x !== rp.next.dealer).concat(rp.next.dealer)) if (active.length < 4 && !active.includes(i)) active.push(i);
+      active.sort((x, y) => x - y);
     }
     return { kind: "normal", soloWon: null, soloist: null, winners: [], active, tacken: "", zusatz: {}, zusatzFrei: 0, faktoren: [], dopplungen: 0, bockHand: [], pflicht: false, editIndex: null, dvals: {}, dunit: "tacken" };
   }
@@ -1827,6 +1989,10 @@
     for (const k of Object.keys(g.zusatz)) if (!g.zusatz[k]) delete g.zusatz[k];
     return g;
   }
+  /** Wer ist beim Spiel im Eingabe-Blatt passiv (hat aufgehört)? */
+  function draftPassiv(s) {
+    return DK.passivAt(s, draft && draft.editIndex != null ? draft.editIndex : s.games.length);
+  }
   function draftLevel(s) {
     const games = draft.editIndex != null ? s.games.slice(0, draft.editIndex) : s.games;
     const extra = s.bockExtra.filter((e) => e.afterGame < games.length - 0);
@@ -1844,8 +2010,9 @@
     let h = `<div class="sheet" data-act="sheet-bg"><div class="inner" role="dialog" aria-modal="true" aria-labelledby="sh-t"><div class="wrap">
       <header><h2 id="sh-t">${d.editIndex != null ? `Spiel ${d.editIndex + 1} ändern` : `Spiel ${s.games.length + 1} eintragen`}</h2><button class="iconbtn" data-act="close-sheet" aria-label="Schließen">✕</button></header>
       ${skat ? skatKindSeg(d, S) : `<div class="seg big" role="group" aria-label="Spielart"><button data-act="d-kind" data-v="normal" aria-pressed="${!solo && !direkt}">Normalspiel</button><button data-act="d-kind" data-v="solo" aria-pressed="${solo}">Solo</button><button data-act="d-kind" data-v="direkt" aria-pressed="${direkt}">Direkt</button></div>`}`;
-    if (n > tableSize) {
-      h += `<details ${S.aussetzen === "manuell" || d.active.length !== tableSize ? "open" : ""}><summary>Am Tisch: ${d.active.map((i) => esc(nm[i])).join(", ")}</summary><div class="chips" style="margin-top:10px">${nm.map((p, i) => `<button class="chip pchip" style="${pc(dcols[i])}" data-act="d-active" data-i="${i}" aria-pressed="${d.active.includes(i)}">${esc(p)}</button>`).join("")}</div></details>`;
+    const pas = draftPassiv(s);
+    if (n - pas.length > tableSize) {
+      h += `<details ${S.aussetzen === "manuell" || d.active.length !== tableSize ? "open" : ""}><summary>Am Tisch: ${d.active.map((i) => esc(nm[i])).join(", ")}</summary><div class="chips" style="margin-top:10px">${nm.map((p, i) => pas.includes(i) ? "" : `<button class="chip pchip" style="${pc(dcols[i])}" data-act="d-active" data-i="${i}" aria-pressed="${d.active.includes(i)}">${esc(p)}</button>`).join("")}</div></details>`;
     }
     if (skat) {
       h += skatSheetBody(s, S, nm, d, dcols, level);
@@ -2023,7 +2190,7 @@
     }
     const rp = replayOf(s);
     const prev = s.games[s.games.length - 1];
-    base.active = rp.next.sitting ? rp.next.table.slice() : prev && prev.active.length === 3 ? prev.active.slice() : rp.next.table.slice();
+    base.active = rp.next.sitting ? rp.next.table.slice() : prev && prev.active.length === 3 && !prev.active.some((i) => rp.next.passiv.includes(i)) ? prev.active.slice() : rp.next.table.slice();
     if (rp.next.ramschRunde) base.kind = "ramsch";
     return base;
   }
@@ -2067,8 +2234,8 @@
     if (sv) sv.disabled = probs.length > 0;
     let level = draftLevel(s);
     if (S.bock && S.bockArt === "beides" && g.kind !== "ramsch") level = 0;
-    const sitting = nm.map((_, i) => i).filter((i) => !g.active.includes(i));
-    const r = SK.evalGame(g, S, level, sitting, nm.length);
+    const pas = draftPassiv(s), sitting = nm.map((_, i) => i).filter((i) => !g.active.includes(i) && !pas.includes(i));
+    const r = SK.evalGame(g, S, level, sitting, nm.length - pas.length);
     SK.capGame(r, S);
     const capNote = r.capped && r.capped.length ? `<div class="small" style="color:var(--gold);font-weight:600">${capText(r, S, nm)}</div>` : "";
     const t = S.bock ? SK.bockTriggers(Object.assign({}, g, { bockHand: [] }), S, r) : [];
@@ -2106,7 +2273,7 @@
     const sv = $("#d-save");
     if (sv) sv.disabled = probs.length > 0;
     const level = draftLevel(s);
-    const sitting = nm.map((_, i) => i).filter((i) => !g.active.includes(i));
+    const pas = draftPassiv(s), sitting = nm.map((_, i) => i).filter((i) => !g.active.includes(i) && !pas.includes(i));
     const r = DK.evalGame(g, S, level, sitting);
     const t = S.bock ? DK.bockTriggers(Object.assign({}, g, { bockHand: [] }), S, r) : [];
     const auto = $("#d-auto");
@@ -2179,6 +2346,7 @@
     // Sitzordnungs-Wechsel nach dem gelöschten Spiel rücken eins nach vorne (und beim Zurückholen wieder zurück)
     const sitzShift = [];
     s.sitz = (s.sitz || []).map((c) => (c.beforeGame > idx ? (sitzShift.push(c.id), Object.assign({}, c, { beforeGame: c.beforeGame - 1 })) : c));
+    s.passiv = (s.passiv || []).map((c) => (c.beforeGame > idx ? (sitzShift.push(c.id), Object.assign({}, c, { beforeGame: c.beforeGame - 1 })) : c));
     s.updated = Date.now();
     const tid = toTrash({ type: "game", sessionId: s.id, sessionName: s.name, index: idx, game: removed, sitzShift });
     save({ snapshot: true });
@@ -2230,12 +2398,13 @@
     const a = el.dataset.act;
     const s = current();
     if (a === "sheet-bg") { if (e.target === el) closeSheetSoft(); return; }
-    if (armed && a !== armed && !(a === "restore" && armed === "restore-" + el.dataset.i)) armed = null;
+    if (armed && a !== armed && el.dataset.arm !== armed && !(a === "restore" && armed === "restore-" + el.dataset.i)) armed = null;
     const d = draft;
     // Änderungen an einem gesperrten Abend (Gratisabend vorbei, Beispielabend ohne Vollversion) führen zur Kaufseite
-    const AENDERT_ABEND = ["new-game", "edit-game", "save-game", "del-game", "reopen", "start-edit", "start-save", "bock-add", "bock-del", "bock-undo", "sitz-edit", "sitz-save", "rules-from-default"];
+    const AENDERT_ABEND = ["new-game", "edit-game", "save-game", "del-game", "reopen", "start-edit", "start-save", "bock-add", "bock-del", "bock-undo", "sitz-edit", "sitz-save", "rules-from-default", "vl-session", "pv-aus", "pv-ein", "pv-abr", "pv-undo"];
     if (route === "abend" && s && (AENDERT_ABEND.includes(a) || ((a === "list-add" || a === "list-del") && el.dataset.scope === "abend")) && guard(s)) return;
     if (a === "defaults-to-session" && guard(DATA.sessions[el.dataset.id])) return;
+    if (s && a.startsWith("pv-")) ensurePv(s);
     switch (a) {
       case "demo": makeDemo(); break;
       case "neu-schnell": initNeu("schnell"); go("neu"); break;
@@ -2252,7 +2421,7 @@
       case "neu-up": { const i = +el.dataset.i; if (i > 0) { [neu.players[i - 1], neu.players[i]] = [neu.players[i], neu.players[i - 1]]; if (neu.startDealer === i) neu.startDealer = i - 1; else if (neu.startDealer === i - 1) neu.startDealer = i; } render(); break; }
       case "neu-dealer": neu.startDealer = +el.dataset.i; render(); break;
       case "neu-start": if (!KL.istVoll(LIC, KAUF_AKTIV) && LIC.probe) { kaufZeigen("kauf"); break; } startAbend(); break;
-      case "neu-game": neu.game = ["skat", "schnell"].includes(el.dataset.v) ? el.dataset.v : "doppelkopf"; render(); break;
+      case "neu-game": neu.game = ["skat", "schnell"].includes(el.dataset.v) ? el.dataset.v : "doppelkopf"; neu.vorlage = ""; render(); break;
       case "set-game": setGame = el.dataset.v === "skat" ? "skat" : "doppelkopf"; render(); break;
       case "neu-unit": neu.startUnit = el.dataset.v; neu.startOpen = true; render(); break;
       case "neu-sign": { const k = neu.players[+el.dataset.i].toLowerCase(); neu.startVals[k] = flipSign(neu.startVals[k]); neu.startOpen = true; render(); break; }
@@ -2317,6 +2486,78 @@
         DATA[key] = JSON.parse(JSON.stringify(s.settings));
         save();
         toast(`Als Standard für ${isSchnell(s) ? "schnelle Spiele" : GAME_NAMES[gameOf(s)]} gespeichert`, { label: "Rückgängig", run: () => { DATA[key] = old; save(); render(); } });
+        break;
+      }
+      case "vl-default": {
+        const game = el.dataset.game === "skat" ? "skat" : "doppelkopf", v = findVorlage(game, el.dataset.id);
+        if (!v) break;
+        const key = game === "skat" ? "skatDefaults" : "defaults", old = DATA[key];
+        DATA[key] = vorlageSettings(v, { wachHalten: old.wachHalten, notiz: v.settings.notiz });
+        save(); render();
+        toast(`„${v.name}“ ist jetzt dein Standard für neue ${GAME_NAMES[game]}-Abende`, { label: "Rückgängig", run: () => { DATA[key] = old; save(); render(); } });
+        break;
+      }
+      case "vl-del": {
+        const ak = el.dataset.arm;
+        if (armed !== ak) { armed = ak; render(); break; }
+        armed = null;
+        const k = DATA.vorlagen.findIndex((v) => v.id === el.dataset.id);
+        if (k < 0) break;
+        const [v] = DATA.vorlagen.splice(k, 1);
+        save(); render();
+        toast(`Vorlage „${v.name}“ gelöscht`, { label: "Rückgängig", run: () => { DATA.vorlagen.splice(Math.min(k, DATA.vorlagen.length), 0, v); save(); render(); } });
+        break;
+      }
+      case "vl-session": {
+        const v = findVorlage(gameOf(s), el.dataset.id);
+        if (!v) break;
+        const ak = el.dataset.arm;
+        if (armed !== ak) { armed = ak; render(); break; }
+        armed = null;
+        const old = s.settings;
+        s.settings = vorlageSettings(v, kernel(s).normalizeSettings(old));
+        s.updated = Date.now();
+        save({ snapshot: true }); render();
+        toast(`Vorlage „${v.name}“ gilt jetzt für diesen Abend, alle Spiele neu gerechnet`, { label: "Rückgängig", run: () => { s.settings = old; touchScope("abend"); render(); } });
+        break;
+      }
+      case "pv-aus": case "pv-ein": {
+        const p = +el.dataset.p, aktiv = a === "pv-ein", B = s.games.length, nm = names(s);
+        if (!(p >= 0 && p < s.players.length)) break;
+        const P = DK.passivAt(s);
+        if (!aktiv && s.players.length - P.length - 1 < minAktiv(s)) { toast(`Es müssen mindestens ${minAktiv(s)} weiterspielen.`); break; }
+        const old = s.passiv.slice();
+        // Vor demselben Spiel hebt sich Hin und Zurück auf
+        let k = -1;
+        s.passiv.forEach((e, j) => { if (e.p === p && e.beforeGame === B) k = j; });
+        if (k >= 0 && !!s.passiv[k].aktiv !== aktiv) s.passiv.splice(k, 1);
+        else s.passiv.push({ id: DK.uid(), p, beforeGame: B, aktiv });
+        s.updated = Date.now();
+        save({ snapshot: true }); render();
+        toast(aktiv ? `${nm[p]} ist ab Spiel ${B + 1} wieder dabei` : `${nm[p]} hat aufgehört und spielt ab Spiel ${B + 1} nicht mehr mit`, { label: "Rückgängig", run: () => { s.passiv = old; s.updated = Date.now(); save(); render(); } });
+        break;
+      }
+      case "pv-abr": {
+        const p = +el.dataset.p, ak = el.dataset.arm;
+        if (KL.istProbe(LIC, s, KAUF_AKTIV)) { toast("Beim Gratisabend geht das Abrechnen erst nach dem Beenden."); break; }
+        if (armed !== ak) { armed = ak; render(); break; }
+        armed = null;
+        const rp = replayOf(s), z = DK.vorabZahlungen(offenOf(s, rp), p);
+        if (!z.length) { render(); toast("Da ist nichts offen."); break; }
+        const x = { id: DK.uid(), p, ts: Date.now(), nach: s.games.length, zahlungen: z };
+        s.abgerechnet.push(x);
+        s.updated = Date.now();
+        save({ snapshot: true }); render();
+        toast(`${names(s)[p]} ist abgerechnet`, { label: "Rückgängig", run: () => { s.abgerechnet = s.abgerechnet.filter((y) => y !== x); s.updated = Date.now(); save(); render(); } });
+        break;
+      }
+      case "pv-undo": {
+        const k = s.abgerechnet.findIndex((x) => x.id === el.dataset.id);
+        if (k < 0) break;
+        const [x] = s.abgerechnet.splice(k, 1);
+        s.updated = Date.now();
+        save({ snapshot: true }); render();
+        toast("Vorab-Abrechnung zurückgenommen", { label: "Rückgängig", run: () => { s.abgerechnet.splice(Math.min(k, s.abgerechnet.length), 0, x); save(); render(); } });
         break;
       }
       case "list-add": {
@@ -2406,6 +2647,7 @@
       case "d-winner": { const i = +el.dataset.i; if (d.winners.includes(i)) d.winners = d.winners.filter((x) => x !== i); else { d.winners.push(i); if (d.winners.length > 2) d.winners.shift(); } renderSheet(); break; }
       case "d-active": {
         const i = +el.dataset.i, size = isSkat(s) ? 3 : 4;
+        if (!d.active.includes(i) && draftPassiv(s).includes(i)) { toast(`${names(s)[i]} hat aufgehört.`); break; }
         if (d.active.includes(i)) {
           d.active = d.active.filter((x) => x !== i);
           if (d.winners) d.winners = d.winners.filter((x) => x !== i);
@@ -2508,6 +2750,18 @@
     }
     if (el.dataset.d === "dbock") { draft.dbock = el.checked; updatePreview(); return; }
     if (el.dataset.d === "qausl") { draft.ausloeser = el.checked; updatePreview(); return; }
+    if (el.dataset.neu === "vorlage" && neu) { neu.vorlage = el.value; render(); return; }
+    if (el.dataset.vorlage) {
+      const v = DATA.vorlagen.find((x) => x.id === el.dataset.vorlage);
+      if (!v) return;
+      const name = el.value.trim().replace(/\s+/g, " ").slice(0, 40);
+      const dup = DATA.vorlagen.some((x) => x !== v && x.game === v.game && x.name.toLowerCase() === name.toLowerCase()) || name.toLowerCase() === HAUS_NAME[v.game].toLowerCase();
+      if (!name || dup) { el.value = v.name; toast(name ? "Diesen Namen gibt es schon" : "Der Name darf nicht leer sein"); return; }
+      v.name = name;
+      save();
+      toast("Umbenannt");
+      return;
+    }
     if (el.dataset.player) {
       const p = DATA.players.find((x) => x.id === el.dataset.player);
       const v = el.value.trim().replace(/\s+/g, " ").slice(0, 24);
@@ -2555,6 +2809,15 @@
 
   document.addEventListener("submit", (e) => {
     e.preventDefault();
+    if (e.target.dataset.form === "vorlage") {
+      const scope = e.target.dataset.scope, inp = e.target.querySelector("input");
+      const S = scopeSettings(scope);
+      if (!S) return;
+      const game = scope === "abend" ? gameOf(current()) : scope === "skat" ? "skat" : "doppelkopf";
+      if (game === "schnell") return;
+      saveVorlage(game, S, inp ? inp.value : "");
+      return;
+    }
     if (e.target.dataset.form === "addplayer") {
       addPlayer($("#neu-new").value);
       render();
