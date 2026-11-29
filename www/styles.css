@@ -356,3 +356,11 @@ details.calc[open]>*:not(summary){margin-top:8px}
 .lightbox img{width:min(88vw,70vh,560px);height:auto;aspect-ratio:1;object-fit:cover;border-radius:16px;box-shadow:0 10px 40px rgba(0,0,0,.5)}
 .lightbox .lb-name{color:#eef6f2;font-family:var(--f-display);font-size:1.3rem;font-weight:700;text-align:center}
 .lightbox .lb-x{position:absolute;top:calc(12px + env(safe-area-inset-top));right:12px;color:#eef6f2;background:rgba(255,255,255,.12)}
+/* Regelvorlagen und passive Spieler (3.3) */
+.lrow.vrow{grid-template-columns:minmax(0,1fr) auto auto}
+.lrow.vrow .hint{display:block}
+.pvrow{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:6px 10px;align-items:center;padding:8px 0;border-bottom:1px solid var(--line)}
+.pvrow:last-child{border-bottom:0}
+.pvrow .pn{justify-self:start}
+.pvrow.out .pn{opacity:.6}
+.pvrow .pvinfo{grid-column:1/-1}

@@ -119,8 +119,9 @@
   function sitOut(dealer, n, S, order) {
     if (n <= 3) return [];
     if (S.aussetzen === "manuell") return null;
-    const t = tableFor(dealer, n, order);
-    return Array.from({ length: n }, (_, i) => i).filter((i) => !t.includes(i));
+    const o = order && order.length === n ? order : Array.from({ length: n }, (_, i) => i);
+    const t = tableFor(dealer, n, o);
+    return o.filter((i) => !t.includes(i)).sort((a, b) => a - b);
   }
 
   const clampInt = (v, lo, hi) => Math.max(lo, Math.min(hi, Math.round(Number(v) || 0)));
@@ -319,29 +320,28 @@
   function replay(session) {
     const S = normalizeSettings(session.settings);
     const n = session.players.length;
-    let dealer = session.startDealer || 0;
-    let order = Array.from({ length: n }, (_, i) => i);
-    let adv = 0;
-    const sitz = (session.sitz || []).filter((c) => validOrder(c.order, n)).slice().sort((a, b) => a.beforeGame - b.beforeGame);
-    const applySitz = (gi, last) => {
-      for (const c of sitz) {
-        if (c.beforeGame === gi || (last && c.beforeGame > gi)) {
-          order = c.order.slice();
-          if (c.dealer >= 0 && c.dealer < n) dealer = c.dealer;
-        }
-      }
-    };
+    const T = DK.tableTracker(session, n);
     const queue = [];
     const st = startValues(session);
     const totals = st.tacken.slice();
     const results = [];
     const extraBock = session.bockExtra || [];
-    const pushExtra = (gi) => {
-      for (const e of extraBock) if (e.afterGame === gi) (e.minus ? removeBockRound : addBockRound)(queue, n, S);
+    // Mit passiven Spielern: Geld wird je Spiel nur unter den Anwesenden verrechnet (rel, in Punkten)
+    const relOf = (vals, idx) => {
+      const m = idx.length || 1, sum = idx.reduce((a, i) => a + (vals[i] || 0), 0);
+      return idx.map((i) => (S.zahlweise === "kasse" ? vals[i] || 0 : S.abrechnung === "durchschnitt" ? (vals[i] || 0) - sum / m : m * (vals[i] || 0) - sum));
     };
+    const alle = session.players.map((_, i) => i);
+    const relStart = relOf(st.tacken, alle);
+    const rel = relStart.slice();
+    const pushExtra = (gi) => {
+      for (const e of extraBock) if (e.afterGame === gi) (e.minus ? removeBockRound : addBockRound)(queue, T.nA, S);
+    };
+    T.at(0);
     if (S.bock) pushExtra(-1);
     session.games.forEach((g, gi) => {
-      applySitz(gi);
+      T.at(gi);
+      const P = T.P;
       // Eingepasst: Es wird neu gegeben, das Bockspiel bleibt für das nächste richtige Spiel.
       const raw = g.kind === "eingepasst" ? 0 : queue.length ? queue.shift() : 0;
       const counts = g.kind === "spiel" || g.kind === "ramsch";
@@ -349,47 +349,54 @@
       // Ramschrunde statt Bockrunde: Das Spiel ist ein Ramschspiel, zählt aber nur bei „beides“ mehr
       const ramschRunde = S.bock && S.bockArt !== "bock" && g.kind !== "eingepasst" && raw > 0;
       const multLevel = S.bockArt === "ramsch" ? 0 : S.bockArt === "beides" && g.kind !== "ramsch" ? 0 : level;
-      const sitting = session.players.map((_, i) => i).filter((i) => !(g.active || []).includes(i));
-      const r = evalGame(g, S, multLevel, sitting, n);
+      const sitting = alle.filter((i) => !(g.active || []).includes(i) && !P.has(i));
+      const r = evalGame(g, S, multLevel, sitting, T.nA);
       r.level = multLevel;
       r.ramschRunde = ramschRunde;
-      r.dealer = dealer;
+      r.dealer = T.dealer;
       r.sitting = sitting;
-      r.round = Math.floor(adv / n) + 1;
-      r.inRound = (adv % n) + 1;
+      r.passiv = [...P].sort((a, b) => a - b);
+      r.round = T.round;
+      r.inRound = T.pos + 1;
       r.triggers = S.bock ? bockTriggers(g, S, r) : [];
       capGame(r, S);
       r.bockRounds = S.bock ? (S.bockProSpiel === "jeder" ? r.triggers.length : Math.min(1, r.triggers.length)) : 0;
-      for (let k = 0; k < r.bockRounds; k++) addBockRound(queue, n, S);
-      dealer = order[(order.indexOf(dealer) + 1) % n];
-      adv++;
+      for (let k = 0; k < r.bockRounds; k++) addBockRound(queue, T.nA, S);
       r.advance = true;
-      r.roundEnd = adv % n === 0;
+      r.roundEnd = T.advance();
       for (const [p, v] of Object.entries(r.scores)) totals[p] += v;
+      if (T.any) {
+        const pres = alle.filter((i) => !P.has(i));
+        relOf(r.scores, pres).forEach((v, k) => (rel[pres[k]] += v));
+      }
       r.cum = totals.slice();
       results.push(r);
       if (S.bock) pushExtra(gi);
     });
-    applySitz(session.games.length, true);
+    T.at(session.games.length, true);
     const planned = S.geplanteRunden;
-    const round = Math.floor(adv / n) + 1;
+    const round = T.round;
+    const ao = T.activeOrder();
     return {
       skat: true,
       S,
       results,
       totals,
       start: st,
+      rel: T.any ? rel : undefined,
+      relStart: T.any ? relStart : undefined,
       next: {
-        dealer,
-        sitting: sitOut(dealer, n, S, order),
-        table: tableFor(dealer, n, order),
-        order: order.slice(),
+        dealer: T.dealer,
+        sitting: sitOut(T.dealer, T.nA, S, ao),
+        table: tableFor(T.dealer, T.nA, ao),
+        passiv: [...T.P].sort((a, b) => a - b),
+        order: T.order.slice(),
         round,
-        inRound: (adv % n) + 1,
+        inRound: T.pos + 1,
         level: S.bock && S.bockArt !== "ramsch" ? Math.min(queue[0] || 0, S.bockMax) : 0,
         ramschRunde: S.bock && S.bockArt !== "bock" && (queue[0] || 0) > 0,
         queue: S.bock ? queue.map((x) => Math.min(x, S.bockMax)) : [],
-        gamesLeftInRound: n - (adv % n),
+        gamesLeftInRound: T.nA - T.pos,
         lastRound: planned > 0 && round === planned,
         plannedDone: planned > 0 && round > planned,
       },
@@ -419,9 +426,11 @@
   }
 
   /** Geld in Cent je Spieler ohne Limit. */
-  function balances(totals, S, startCents) {
+  function balances(totals, S, startCents, rel) {
     const cent = Number(S.centProPunkt) || 0;
     const add = (i) => (startCents ? startCents[i] || 0 : 0);
+    // Mit passiven Spielern: je Spiel nur unter den Anwesenden verrechnet (siehe replay)
+    if (rel) return rel.map((t, i) => t * cent + add(i));
     const n = totals.length || 1;
     const T = totals.reduce((a, b) => a + b, 0);
     if (S.zahlweise === "kasse") return totals.map((t, i) => t * cent + add(i));
@@ -437,13 +446,13 @@
     return out;
   }
   function money(rp) {
-    const b = roundCents(balances(rp.totals, rp.S, rp.start.cents));
+    const b = roundCents(balances(rp.totals, rp.S, rp.start.cents, rp.rel));
     return rp.S.limitModus === "spiel" ? b : DK.capBalances(b, rp.S);
   }
   function capped(rp) {
     const L = Math.round((Number(rp.S.limitEuro) || 0) * 100);
     if (!L || rp.S.limitModus === "spiel") return [];
-    return balances(rp.totals, rp.S, rp.start.cents).map((v, i) => (Math.round(v) < -L ? i : -1)).filter((i) => i >= 0);
+    return balances(rp.totals, rp.S, rp.start.cents, rp.rel).map((v, i) => (Math.round(v) < -L ? i : -1)).filter((i) => i >= 0);
   }
 
   /** Prüft ein Spiel. Liefert eine Liste verständlicher Probleme. */
