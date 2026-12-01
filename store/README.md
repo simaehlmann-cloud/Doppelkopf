@@ -12,7 +12,7 @@ Alles für App Store, Google Play und YouTube an einem Ort.
 | `screenshots/play-handy/` | 10 Bildschirmfotos 1080 × 1920 (Google Play) |
 | `videos/` | App-Vorschauvideos für den App Store (iPhone 886 × 1920, iPad 1200 × 1600, je 23 s, ohne Ton) |
 | `play/` | Vorstellungsgrafik 1024 × 500 und Symbol 512 × 512 für Google Play |
-| `youtube/` | Werbevideo 1920 × 1080 mit Musik (zwei Schluss-Varianten), Thumbnail 1280 × 720, Musik |
+| `youtube/` | Werbevideo 1920 × 1080 mit Musik, Thumbnail 1280 × 720, Musik |
 | `tools/` | Skripte, die alles oben aus der echten App erzeugen |
 
 ## Neu erzeugen, wenn sich die App ändert

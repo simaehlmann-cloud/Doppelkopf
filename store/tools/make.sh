@@ -16,13 +16,10 @@ echo "5/6 YouTube-Video";           cd yt
 cp "$HERE/yt/"*.html .; cp "$REPO/www/fonts/"*.woff2 .; cp "$REPO/resources/icon-only.png" icon.png
 cp ../raw-iphone/{02-stand,05-abrechnung,08-statistik,09-einstellungen,10-hilfe}.png .
 mkdir -p phone; ffmpeg -loglevel error -i ../prev-iphone.mp4 -vf fps=30 -q:v 2 phone/%04d.jpg
-URLTXT="Kostenlos im Browser: simaehlmann-cloud.github.io/Doppelkopf"
-for v in bald jetzt; do
-  [ $v = bald ] && CTA="Bald im App Store und bei Google Play" || CTA="Jetzt im App Store und bei Google Play"
-  KD_MARKS=../prev-iphone.mp4.marks.json node "$HERE/yt/render.js" fr-$v "$CTA" "$URLTXT"
-  ffmpeg -loglevel error -y -framerate 30 -i fr-$v/%05d.jpg -i music.wav -filter_complex "[1:a]loudnorm=I=-14:TP=-1.5:LRA=11[a]" -map 0:v -map "[a]" \
-    -c:v libx264 -preset slow -crf 17 -pix_fmt yuv420p -profile:v high -r 30 -c:a aac -b:a 192k -ar 48000 -shortest -movflags +faststart kreuzdame-youtube-$v.mp4
-done
+CTA="Jetzt im App Store"; URLTXT="Im App Store nach „Kreuzdame“ suchen"
+KD_MARKS=../prev-iphone.mp4.marks.json node "$HERE/yt/render.js" fr "$CTA" "$URLTXT"
+ffmpeg -loglevel error -y -framerate 30 -i fr/%05d.jpg -i music.wav -filter_complex "[1:a]loudnorm=I=-14:TP=-1.5:LRA=11[a]" -map 0:v -map "[a]" \
+  -c:v libx264 -preset slow -crf 17 -pix_fmt yuv420p -profile:v high -r 30 -c:a aac -b:a 192k -ar 48000 -shortest -movflags +faststart kreuzdame-youtube.mp4
 node -e "
 const {chromium}=require('playwright');(async()=>{const b=await chromium.launch();
 for (const [f,w,h,o] of [['thumb.html',1280,720,'thumbnail'],['feature.html',1024,500,'feature-graphic']]) {
@@ -40,5 +37,5 @@ for v in iphone:886x1920 ipad:1200x1600; do
   ffmpeg -loglevel error -y -i prev-${v%%:*}.mp4 -f lavfi -i anullsrc=channel_layout=stereo:sample_rate=48000 -map 0:v -map 1:a -c:v copy -c:a aac -b:a 128k -shortest -movflags +faststart "$STORE/videos/app-vorschau-${v%%:*}-${v#*:}.mp4"
 done
 cp yt/feature-graphic.png yt/play-icon-512.png "$STORE/play/"
-cp yt/kreuzdame-youtube-bald.mp4 yt/kreuzdame-youtube-jetzt.mp4 yt/thumbnail.png yt/thumbnail.jpg "$STORE/youtube/"; cp yt/music.flac "$STORE/youtube/kreuzdame-musik.flac"
+cp yt/kreuzdame-youtube.mp4 yt/thumbnail.png yt/thumbnail.jpg "$STORE/youtube/"; cp yt/music.flac "$STORE/youtube/kreuzdame-musik.flac"
 echo "Fertig. Zwischenstände liegen in $B (nicht im Git)."

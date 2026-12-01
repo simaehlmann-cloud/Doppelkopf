@@ -138,6 +138,6 @@ Geht erst, wenn ein Paket hochgeladen ist. Schritt für Schritt in [docs/VOLLVER
 ## Teil C: Danach
 
 - **Links eintragen**: Store-Links in die YouTube-Beschreibung und auf die Webseite.
-- **YouTube-Video** auf die Version „jetzt“ umstellen (`youtube/kreuzdame-youtube-jetzt.mp4`).
+- **YouTube-Video**: Wenn Google Play dazukommt, den Schlusstext anpassen (siehe [YOUTUBE.md](YOUTUBE.md)).
 - **Neue Version**: Versionsnummer in `package.json` erhöhen, `npm run sync`, dann wie oben bauen und hochladen. Im App Store eine neue Version anlegen (oben links **+**), bei Play einen neuen Release im Track **Produktion**. Die Texte unter „Neuerungen“ bzw. „Versionshinweise“ anpassen.
 - **Bewertungen** in beiden Konsolen lesen und beantworten. Antworten sind öffentlich.
