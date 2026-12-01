@@ -1,0 +1,124 @@
+<!doctype html><html><head><meta charset="utf-8"><style>
+@font-face{font-family:B;src:url(bricolage.woff2)}@font-face{font-family:I;src:url(inter.woff2)}
+*{box-sizing:border-box}
+html,body{margin:0;width:1920px;height:1080px;overflow:hidden}
+body{background:radial-gradient(90% 120% at 30% 0%,#1d5a4e 0%,#15473e 45%,#0a2924 100%);font-family:I;color:#eef6f2;position:relative}
+.suits{position:absolute;inset:-200px;opacity:.05;font-size:110px;line-height:1.35;word-break:break-all;letter-spacing:.35em;color:#fff}
+.layer{position:absolute;inset:0}
+.phone{position:absolute;width:470px;height:1004px;border-radius:64px;background:#06140f;padding:13px;box-shadow:0 40px 90px rgba(0,0,0,.5),0 0 0 2px rgba(255,255,255,.08)}
+.phone img{width:100%;height:100%;border-radius:52px;display:block;object-fit:cover;object-position:top}
+.cap{position:absolute;left:190px;width:900px;font-family:B;font-weight:800;font-size:84px;line-height:1.06;letter-spacing:-.01em}
+.cap b{color:#e3b257}
+.sub{font-family:I;font-weight:500;font-size:34px;color:#bcd6cc;margin-top:26px;line-height:1.35;letter-spacing:0}
+.card{position:absolute;width:230px;height:322px;border-radius:22px;background:#fffdf8;box-shadow:0 26px 50px rgba(0,0,0,.35);color:#18201d;font-family:B;font-weight:800}
+.card .r{position:absolute;left:20px;top:14px;font-size:46px;line-height:1;text-align:center}
+.card .r i{display:block;font-style:normal;font-size:38px}
+.card .c{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;font-size:130px}
+.card .in{position:absolute;inset:44px 34px;border:2px solid rgba(0,0,0,.08);border-radius:10px}
+.red{color:#c2342a}
+.title{position:absolute;width:100%;text-align:center;font-family:B;font-weight:800}
+.bul{position:absolute;left:190px;font-size:48px;font-weight:600;display:flex;align-items:center;gap:28px}
+.bul span.d{width:54px;height:54px;border-radius:50%;background:#e3b257;color:#1d1406;display:flex;align-items:center;justify-content:center;font-size:32px;font-weight:800;flex:none}
+.pill{display:inline-block;padding:14px 30px;border-radius:999px;background:#e3b257;color:#1d1406;font-weight:700;font-size:34px}
+</style></head><body>
+<div class="suits">♣♠♥♦♣♠♥♦♣♠♥♦♣♠♥♦♣♠♥♦♣♠♥♦♣♠♥♦♣♠♥♦♣♠♥♦♣♠♥♦♣♠♥♦♣♠♥♦♣♠♥♦♣♠♥♦♣♠♥♦♣♠♥♦♣♠♥♦♣♠♥♦♣♠♥♦♣♠♥♦♣♠♥♦♣♠♥♦♣♠♥♦♣♠♥♦♣♠♥♦♣♠♥♦♣♠♥♦♣♠♥♦♣♠♥♦♣♠♥♦♣♠♥♦♣♠♥♦♣♠♥♦♣♠♥♦♣♠♥♦♣♠♥♦♣♠♥♦♣♠♥♦♣♠♥♦♣♠♥♦♣♠♥♦♣♠♥♦</div>
+<!-- Intro -->
+<div class="layer" id="intro">
+  <div class="card" id="c1"><div class="in"></div><div class="r">D<i>♣</i></div><div class="c">♣</div></div>
+  <div class="card" id="c2"><div class="in"></div><div class="r red">10<i>♥</i></div><div class="c red">♥</div></div>
+  <div class="card" id="c3"><div class="in"></div><div class="r red">A<i>♦</i></div><div class="c red">♦</div></div>
+  <div class="title" id="t1" style="top:600px;font-size:150px">Kreuzdame</div>
+  <div class="title" id="t2" style="top:790px;font-size:52px;font-family:I;font-weight:500;color:#bcd6cc">Der Spielblock für <b style="color:#e3b257;font-weight:700">Doppelkopf und Skat</b></div>
+</div>
+<!-- Demo -->
+<div class="layer" id="demo">
+  <div class="phone" id="ph"><img id="phimg"></div>
+  <div class="cap" id="cap"></div>
+</div>
+<!-- Karussell -->
+<div class="layer" id="car">
+  <div class="phone" id="pa"><img src="08-statistik.png"></div>
+  <div class="phone" id="pb"><img src="09-einstellungen.png"></div>
+  <div class="phone" id="pc"><img src="10-hilfe.png"></div>
+  <div class="cap" id="cap2" style="top:330px"></div>
+</div>
+<!-- Liste -->
+<div class="layer" id="list"><div class="cap" id="lh" style="top:150px">Alles drin für <b>euren Spieleabend</b></div></div>
+<!-- Outro -->
+<div class="layer" id="out">
+  <img src="icon.png" id="ic" style="position:absolute;left:810px;top:170px;width:300px;height:300px;border-radius:68px;box-shadow:0 30px 70px rgba(0,0,0,.45)">
+  <div class="title" id="o1" style="top:520px;font-size:120px">Kreuzdame</div>
+  <div class="title" id="o2" style="top:680px;font-size:46px;font-family:I;font-weight:500;color:#bcd6cc">Doppelkopf · Skat · Schnelles Spiel</div>
+  <div class="title" id="o3" style="top:790px"><span class="pill" id="cta"></span></div>
+  <div class="title" id="o4" style="top:900px;font-size:30px;font-family:I;font-weight:500;color:#93b8ab"></div>
+</div>
+<script>
+const Q = new URLSearchParams(location.search);
+const M = JSON.parse(Q.get('marks')); const mk = Object.fromEntries(M);
+const CTA = Q.get('cta'), URLTXT = Q.get('url');
+const BAR = 240/104, T_DEMO = 3*BAR, NPH = Number(Q.get('nph'));
+const T_CAR = T_DEMO + 23.6, T_LIST = T_CAR + 13.5, T_OUT = T_LIST + 7.5, END = 24*BAR + 2.5;
+const cl = (x,a=0,b=1)=>Math.min(b,Math.max(a,x));
+const eo = x => 1-Math.pow(1-cl(x),3); const eio = x => { x=cl(x); return x<.5?4*x*x*x:1-Math.pow(-2*x+2,3)/2; };
+const fade = (t,a,b,d=.45) => cl((t-a)/d)*cl((b-t)/d);
+const $ = id => document.getElementById(id);
+function set(el, o){ for (const k in o) el.style[k]=o[k]; }
+const CAPS = [
+  ['start','Alle Spielabende <b>auf einen Blick</b>',''],
+  ['dk','Gewinner antippen. <b>Tacken eintragen.</b>','Gegenansage, Sub und In mit einem Tipp.'],
+  ['dksave','Bock und Geber <b>zählt die App mit</b>','Mit Anzeige, wie viele Bockspiele noch kommen.'],
+  ['abr','Wer zahlt wem? <b>Steht sofort fest.</b>','Mit Höchstbetrag pro Spiel oder Abend.'],
+  ['skat','Auch für <b>Skat</b>','Spielwert, Hand und Schneider: die App rechnet.'],
+  ['liste','Die Skatliste <b>wie auf Papier</b>','Für 3 bis 7 Spieler, mit Ramsch und Bock.'],
+];
+const SLIDES = [['Statistik über <b>alle Abende</b>','Wer gewinnt wie oft, welche Soli klappen.'],['Eure <b>Hausregeln</b>','Bock, Sub und In, Solo-Faktor, Limit und eigene Zusatztacken.'],['Spielregeln <b>inklusive</b>','Doppelkopf und Skat verständlich erklärt.']];
+const BUL = ['Doppelkopf für 4 bis 6, Skat für 3 bis 7','Schnelles Spiel für jedes andere Spiel','Ohne Konto, ohne Werbung, ohne Tracking','Alle Daten bleiben auf deinem Gerät'];
+const bulEls = BUL.map((b,i)=>{ const d=document.createElement('div'); d.className='bul'; d.style.top=(390+i*130)+'px'; d.innerHTML='<span class="d">✓</span>'+b; $('list').appendChild(d); return d; });
+let lastCap = -1, lastSlide = -1;
+window.render = async (t) => {
+  // Intro
+  const io = fade(t,-1,T_DEMO-0.1,0.5); $('intro').style.opacity = io;
+  [['c1',-14,-320,700],['c2',0,0,0],['c3',14,320,700]].forEach(([id,rot,dx,dy],i)=>{
+    const p = eo((t-0.15-i*0.18)/0.9);
+    set($(id),{left:(845+dx*p)+'px', top:(140+(1-p)*500)+'px', transform:`rotate(${rot*p}deg) scale(${0.6+0.4*p})`, opacity:cl(p*3)});
+  });
+  set($('t1'),{opacity:cl((t-1.0)/0.6), transform:`translateY(${(1-eo((t-1.0)/0.8))*40}px)`});
+  set($('t2'),{opacity:cl((t-1.6)/0.6), transform:`translateY(${(1-eo((t-1.6)/0.8))*30}px)`});
+  // Demo
+  const dop = fade(t,T_DEMO-0.3,T_CAR,0.5); $('demo').style.opacity = dop;
+  if (dop > 0) {
+    const pin = eo((t-T_DEMO+0.3)/0.9);
+    set($("ph"),{left:(1200+(1-pin)*500)+'px', top:'38px'});
+    const fi = cl(Math.floor((t-T_DEMO)*30)+1, 1, NPH);
+    const src = 'phone/'+String(fi).padStart(4,'0')+'.jpg';
+    if (!$('phimg').src.endsWith(src)) { $('phimg').src = src; await $('phimg').decode().catch(()=>{}); }
+    const lt = t - T_DEMO; let ci = 0; CAPS.forEach(([k],i)=>{ if (lt >= mk[k]-0.15) ci = i; });
+    if (ci !== lastCap) { $('cap').innerHTML = CAPS[ci][1] + (CAPS[ci][2]?`<div class="sub">${CAPS[ci][2]}</div>`:''); lastCap = ci; }
+    const st = T_DEMO + Math.max(0, mk[CAPS[ci][0]]-0.15), nx = ci+1<CAPS.length ? T_DEMO+mk[CAPS[ci+1][0]]-0.15 : T_CAR;
+    const a = cl((t-st)/0.35)*cl((nx-t)/0.25);
+    set($('cap'),{top:'360px', opacity:a, transform:`translateY(${(1-eo((t-st)/0.5))*30}px)`});
+  }
+  // Karussell
+  const cop = fade(t,T_CAR,T_LIST,0.5); $('car').style.opacity = cop;
+  if (cop > 0) {
+    const lt = t - T_CAR, per = 4.5, si = cl(Math.floor(lt/per),0,2);
+    ['pa','pb','pc'].forEach((id,i)=>{ const p = eio((lt - i*per + 0.6)/0.9); const out = eio((lt-(i+1)*per+0.3)/0.9)*(i<2?1:0);
+      set($(id),{left:(1200 + (1-p)*700 - out*700)+'px', top:'38px', opacity: cl(p*2)*(1-out), transform:`rotate(${(1-p)*6}deg)`}); });
+    if (si !== lastSlide) { $('cap2').innerHTML = SLIDES[si][0]+`<div class="sub">${SLIDES[si][1]}</div>`; lastSlide = si; }
+    const st = T_CAR + si*per; set($('cap2'),{opacity: cl((t-st-0.2)/0.4)*cl((st+per-t)/0.3), transform:`translateY(${(1-eo((t-st)/0.6))*30}px)`});
+  }
+  // Liste
+  const lop = fade(t,T_LIST,T_OUT,0.5); $('list').style.opacity = lop;
+  set($('lh'),{opacity:cl((t-T_LIST)/0.4), transform:`translateY(${(1-eo((t-T_LIST)/0.6))*30}px)`});
+  bulEls.forEach((el,i)=>{ const p = eo((t-T_LIST-0.5-i*0.9)/0.6); set(el,{opacity:p, transform:`translateX(${(1-p)*-60}px)`}); });
+  // Outro
+  $('out').style.opacity = cl((t-T_OUT)/0.5) * cl((END-0.2-t)/1.2);
+  const ps = eo((t-T_OUT)/0.8); set($('ic'),{transform:`scale(${0.7+0.3*ps})`, opacity: ps});
+  set($('o1'),{opacity:cl((t-T_OUT-0.4)/0.5)}); set($('o2'),{opacity:cl((t-T_OUT-0.8)/0.5)});
+  $('cta').textContent = CTA; set($('o3'),{opacity:cl((t-T_OUT-1.3)/0.5), transform:`translateY(${(1-eo((t-T_OUT-1.3)/0.6))*20}px)`});
+  $('o4').textContent = URLTXT; set($('o4'),{opacity:cl((t-T_OUT-1.8)/0.5)});
+  document.body.style.opacity = cl(t/0.4);
+};
+window.END = END;
+document.fonts.ready.then(()=>{ document.title='ready'; });
+</script></body></html>
