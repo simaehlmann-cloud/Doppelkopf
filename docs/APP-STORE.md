@@ -1,6 +1,6 @@
 # Kreuzdame in den App Store bringen (Xcode 27)
 
-Diese Anleitung führt dich vom Repository bis zur Einreichung bei Apple. Signieren und Hochladen geht nur auf einem Mac mit Xcode.
+Diese Anleitung führt dich vom Repository bis zur Einreichung bei Apple. Signieren und Hochladen geht entweder **ohne Mac über GitHub Actions** (empfohlen, siehe [TESTFLIGHT.md](TESTFLIGHT.md)) oder auf einem Mac mit Xcode (unten).
 
 ## Was schon vorbereitet ist
 
@@ -9,7 +9,7 @@ Diese Anleitung führt dich vom Repository bis zur Einreichung bei Apple. Signie
 - **Kamera- und Foto-Hinweis** (`NSCameraUsageDescription`, `NSPhotoLibraryUsageDescription`) für die Profilbilder.
 - **Datenschutz-Manifest** `ios/App/App/PrivacyInfo.xcprivacy`: kein Tracking, keine erhobenen Daten.
 - **Export-Hinweis** `ITSAppUsesNonExemptEncryption = NO`: Die Frage nach Verschlüsselung bei jedem Upload entfällt.
-- **Prüfung auf GitHub** („iOS-Projekt prüfen“): Bei Änderungen am iOS-Projekt wird es mit dem neuesten Xcode auf einem Mac-Runner gebaut.
+- **Prüfung und Upload auf GitHub** („iOS-Projekt prüfen und hochladen“): Bei Änderungen wird das iOS-Projekt mit Xcode 27 gebaut. Per Knopf „Run workflow“ wird signiert und nach TestFlight hochgeladen, siehe [TESTFLIGHT.md](TESTFLIGHT.md).
 - **App-Icon und Startbild** liegen in `ios/App/App/Assets.xcassets`.
 
 ## Einmalig einrichten
